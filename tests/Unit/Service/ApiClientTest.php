@@ -2,6 +2,7 @@
 namespace OCA\UserVO\Tests\Unit\Service;
 
 use OCA\UserVO\Service\ApiClient;
+use OCA\UserVO\Service\Exception\VoApiUnavailableException;
 use OCP\Http\Client\IClient;
 use OCP\Http\Client\IClientService;
 use OCP\Http\Client\IResponse;
@@ -141,5 +142,136 @@ class ApiClientTest extends TestCase {
         $result = $this->apiClient->makeRequest('https://vo.example/', [], 'A/test/test', throwOnError: false);
 
         $this->assertNull($result);
+    }
+
+    // --- makeRequestWithRetry() ---
+
+    /** Fake clock: each post() takes $postSeconds, pause() advances the clock too. */
+    private float $clock = 0.0;
+    private float $postSeconds = 0.0;
+    private int $pauses = 0;
+
+    private function retryingClient(): ApiClient {
+        $clientService = $this->createMock(IClientService::class);
+        $clientService->method('newClient')->willReturn($this->client);
+        $test = $this;
+        return new class($this->logger, $clientService, $test) extends ApiClient {
+            private $test;
+            public function __construct($logger, $clientService, $test) {
+                parent::__construct($logger, $clientService);
+                $this->test = $test;
+            }
+            protected function now(): float {
+                return $this->test->clockNow();
+            }
+            protected function pause(int $microseconds): void {
+                $this->test->clockPause($microseconds);
+            }
+        };
+    }
+
+    public function clockNow(): float {
+        return $this->clock;
+    }
+
+    public function clockPause(int $microseconds): void {
+        $this->pauses++;
+        $this->clock += $microseconds / 1e6;
+    }
+
+    /** Queue of post() outcomes: an IResponse or an exception to throw. */
+    private function postSequence(array $outcomes, array &$options = []): void {
+        $this->client->method('post')->willReturnCallback(function ($url, $opts) use (&$outcomes, &$options) {
+            $options[] = $opts;
+            $this->clock += $this->postSeconds;
+            $next = array_shift($outcomes);
+            if ($next === null) {
+                $this->fail('Unexpected extra request');
+            }
+            if ($next instanceof \Exception) {
+                throw $next;
+            }
+            return $next;
+        });
+    }
+
+    public function testRetryNotNeededOnSuccess(): void {
+        $this->postSequence([$this->mockResponse(200, '["42"]')]);
+
+        $this->assertSame(['42'], $this->retryingClient()->makeRequestWithRetry('https://vo.example/', [], 'A/t/t'));
+        $this->assertSame(0, $this->pauses);
+    }
+
+    public function testRetriesOnceAfterConnectionFailure(): void {
+        $this->postSequence([new \Exception('Connection refused'), $this->mockResponse(200, '["42"]')]);
+
+        $this->assertSame(['42'], $this->retryingClient()->makeRequestWithRetry('https://vo.example/', [], 'A/t/t'));
+        $this->assertSame(1, $this->pauses);
+    }
+
+    public function testRetriesOnceAfterHttp5xx(): void {
+        $this->postSequence([$this->mockResponse(503, 'busy'), $this->mockResponse(200, '[""]')]);
+
+        $this->assertSame([''], $this->retryingClient()->makeRequestWithRetry('https://vo.example/', [], 'A/t/t'));
+    }
+
+    public function testThrowsWhenRetryFailsToo(): void {
+        $this->postSequence([new \Exception('Connection refused'), new \Exception('Connection refused')]);
+
+        $this->expectException(VoApiUnavailableException::class);
+        $this->expectExceptionMessageMatches('/Connection refused/');
+        $this->retryingClient()->makeRequestWithRetry('https://vo.example/', [], 'A/t/t');
+    }
+
+    public function testNoRetryOnNonTransientFailure(): void {
+        // Loop, not a data provider: not portable across this app's PHPUnit matrix.
+        $cases = [
+            '401' => [401, ''],
+            '403' => [403, ''],
+            '404' => [404, ''],
+            'malformed JSON' => [200, '{not json'],
+            'non-array JSON' => [200, 'true'],
+        ];
+        foreach ($cases as $name => [$status, $body]) {
+            $this->client = $this->createMock(IClient::class);
+            $this->pauses = 0;
+            $this->postSequence([$this->mockResponse($status, $body)]);
+            try {
+                $this->retryingClient()->makeRequestWithRetry('https://vo.example/', [], 'A/t/t');
+                $this->fail("$name: expected VoApiUnavailableException");
+            } catch (VoApiUnavailableException $e) {
+                $this->assertSame(0, $this->pauses, "$name must not be retried");
+            }
+        }
+    }
+
+    public function testRetryGetsOnlyTheRemainingBudgetAfterATimeout(): void {
+        $this->postSeconds = 10.0; // first attempt runs into the full timeout
+        $options = [];
+        $this->postSequence([new \Exception('Operation timed out'), $this->mockResponse(200, '["42"]')], $options);
+
+        $this->retryingClient()->makeRequestWithRetry('https://vo.example/', [], 'A/t/t');
+
+        $this->assertEquals(10.0, $options[0]['timeout']);
+        $this->assertEquals(4.5, $options[1]['timeout']);
+        $this->assertEquals(4.5, $options[1]['connect_timeout']);
+    }
+
+    public function testNoRetryWhenBudgetIsUsedUp(): void {
+        $this->postSeconds = 13.0;
+        $this->postSequence([new \Exception('Operation timed out')]);
+
+        $this->expectException(VoApiUnavailableException::class);
+        $this->retryingClient()->makeRequestWithRetry('https://vo.example/', [], 'A/t/t');
+    }
+
+    public function testFastFailureRetryKeepsTheNormalTimeouts(): void {
+        $options = [];
+        $this->postSequence([new \Exception('Connection refused'), $this->mockResponse(200, '["42"]')], $options);
+
+        $this->retryingClient()->makeRequestWithRetry('https://vo.example/', [], 'A/t/t');
+
+        $this->assertEquals(10.0, $options[1]['timeout']);
+        $this->assertEquals(5.0, $options[1]['connect_timeout']);
     }
 }

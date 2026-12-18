@@ -18,7 +18,9 @@ use OCA\UserVO\Service\ApiClient;
 use OCA\UserVO\Service\AuditLogService;
 use OCA\UserVO\Service\ConfigService;
 use OCA\UserVO\Service\GroupSyncLedgerService;
+use OCA\UserVO\Service\Exception\VoApiUnavailableException;
 use OCA\UserVO\Service\Exception\VoGroupDataUnusableException;
+use OCA\UserVO\Service\Exception\VoLoginUnavailableException;
 
 class UserVOAuth extends Base {
     /** Fresh cache lifetime for fetchAllGroups(allowCached: true). */
@@ -104,14 +106,15 @@ class UserVOAuth extends Base {
      * @param string $uid      The canonical username
      * @param string $password The password
      *
-     * @return bool|string The authenticated user's ID if successful, otherwise false
+     * @return bool|string The authenticated user's ID if successful, false
+     *     only when the login is definitely refused (VO rejected the
+     *     credentials, or backend conflict)
+     * @throws VoLoginUnavailableException When VO gave no definitive answer.
+     *     NC core marks an app-password token invalid for good when this
+     *     returns false during its periodic re-check
+     *     (Session::checkTokenCredentials()); an exception keeps the token.
      */
     protected function checkCanonicalPassword($uid, $password) {
-        // Perform the necessary authentication logic using Vereinonline API
-        // Make API request to verify the credentials and retrieve user information
-        // Return the authenticated user's ID or false
-
-        // Example implementation:
         $token = 'A/' . $this->username . '/' . md5($this->password);
 
         $url = $this->apiUrl . "/?api=VerifyLogin";
@@ -121,13 +124,21 @@ class UserVOAuth extends Base {
             'result' => 'id',
         ];
 
-        $response = $this->makeRequest($url, $data, $token);
+        try {
+            $response = $this->apiClient->makeRequestWithRetry($url, $data, $token);
+        } catch (VoApiUnavailableException $e) {
+            $this->auditLogService->log('login_vo_unavailable', $uid, null, 'VereinOnline request failed, login not decided (app passwords kept): ' . $e->getMessage());
+            throw new VoLoginUnavailableException('VereinOnline could not verify the login: ' . $e->getMessage(), 0, $e);
+        }
 
-        if ($response === null) {
-            logger('user_vo')->error('API request failed');
-            $this->auditLogService->log('login_failed', $uid, null, 'API request to VereinOnline failed');
+        if ($response === ['']) {
+            // VO's answer for both an unknown user and a wrong password.
+            logger('user_vo')->info('VereinOnline rejected the credentials', ['uid' => $uid]);
+            $this->auditLogService->log('login_failed', $uid, null, 'VereinOnline rejected the credentials');
             return false;
-        } elseif (is_array($response) && isset($response[0]) && $response[0] !== '') {
+        }
+
+        if (count($response) === 1 && isset($response[0]) && (is_string($response[0]) || is_int($response[0])) && $response[0] !== '') {
             // VO credentials verified - but refuse to proceed if $uid already
             // belongs to a different backend's local account (see
             // hasBackendConflict()'s doc-comment for why this matters beyond
@@ -146,7 +157,7 @@ class UserVOAuth extends Base {
             $this->storeUser($uid);
 
             // Fetch extended user data from VO and sync to NC
-            $voUserId = $response[0];
+            $voUserId = (string)$response[0];
             $voUserData = $this->fetchUserDataFromVO($voUserId);
 
             if ($voUserData !== null) {
@@ -165,16 +176,14 @@ class UserVOAuth extends Base {
             }
 
             return $uid;
-        } elseif (is_array($response) && isset($response['error'])) {
-            $errorMessage = $response['error'];
-            logger('user_vo')->error('User authentication error: ' . $errorMessage);
-            $this->auditLogService->log('login_failed', $uid, null, 'VereinOnline authentication error: ' . $errorMessage);
-            return false;
-        } else {
-            logger('user_vo')->error('Invalid API response: ' . json_encode($response), ['app' => 'user_vo']);
-            $this->auditLogService->log('login_failed', $uid, null, 'Invalid API response from VereinOnline');
-            return false;
         }
+
+        // Anything else, {"error": ...} included (wrong credentials are [""]),
+        // is a VO-side problem, not a verdict on the password.
+        $shape = json_encode(self::describeUnexpectedShape($response));
+        logger('user_vo')->error('Unexpected VerifyLogin response from VereinOnline: ' . $shape, ['uid' => $uid]);
+        $this->auditLogService->log('login_vo_unavailable', $uid, null, 'Unexpected VerifyLogin response from VereinOnline, login not decided (app passwords kept): ' . $shape);
+        throw new VoLoginUnavailableException('VereinOnline gave an unexpected VerifyLogin response: ' . $shape);
     }
 
 
@@ -370,12 +379,16 @@ class UserVOAuth extends Base {
         return array_keys($array) === range(0, count($array) - 1);
     }
 
-    /** @return array{type: string, keys?: array, error?: string} Safe-to-log summary of a rejected response - keeps VO's own error message (the single most useful diagnostic, especially since this deployment has no direct nextcloud.log access) without dumping the full, possibly large, response body. */
+    /** @return array{type: string, keys?: array, value_types?: array, error?: string} Safe-to-log summary of a rejected response - keeps VO's own error message (the single most useful diagnostic, especially since this deployment has no direct nextcloud.log access) without dumping the full, possibly large, response body. */
     private static function describeUnexpectedShape($response): array {
         if (!is_array($response)) {
             return ['type' => get_debug_type($response)];
         }
-        $description = ['type' => 'array', 'keys' => array_slice(array_keys($response), 0, 10)];
+        $description = [
+            'type' => 'array',
+            'keys' => array_slice(array_keys($response), 0, 10),
+            'value_types' => array_map('get_debug_type', array_slice($response, 0, 10)),
+        ];
         if (isset($response['error']) && is_scalar($response['error'])) {
             $description['error'] = (string)$response['error'];
         }
