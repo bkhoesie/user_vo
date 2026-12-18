@@ -2,6 +2,8 @@
 namespace OCA\UserVO\Tests\Integration;
 
 use OCA\UserVO\Service\ApiClient;
+use OCA\UserVO\Service\Exception\VoApiUnavailableException;
+use OCA\UserVO\Service\Exception\VoLoginUnavailableException;
 use OCA\UserVO\UserVOAuth;
 use OCP\IDBConnection;
 use OCP\IGroupManager;
@@ -49,6 +51,11 @@ class UserVOAuthTest extends TestCase {
 		foreach ($this->userManager->search(self::UID_PREFIX) as $user) {
 			$user->delete();
 		}
+
+		$qb = $this->connection->getQueryBuilder();
+		$qb->delete('user_vo_audit_log')
+			->where($qb->expr()->like('uid', $qb->createNamedParameter(self::UID_PREFIX . '%')))
+			->executeStatement();
 
 		$qb = $this->connection->getQueryBuilder();
 		$qb->delete('user_vo_groups')
@@ -102,6 +109,11 @@ class UserVOAuthTest extends TestCase {
 		$ref->invoke($auth, $uid, $voUserData);
 	}
 
+	/** Shared by every backend a test builds, so the "VO down" flag carries over between them. */
+	private ?\OCP\ICache $loginCache = null;
+	/** VerifyLogin calls that reached the mocked ApiClient. */
+	private int $verifyLoginCalls = 0;
+
 	private function authWithMockedApiClient(callable $makeRequestCallback): UserVOAuth {
 		$auth = new UserVOAuth('https://vo.test/org', 'apiuser', 'apipass');
 
@@ -109,10 +121,27 @@ class UserVOAuthTest extends TestCase {
 			->disableOriginalConstructor()
 			->getMock();
 		$apiClient->method('makeRequest')->willReturnCallback($makeRequestCallback);
+		// Same callback; null stands for "no usable response" as with makeRequest().
+		$apiClient->method('makeRequestWithRetry')->willReturnCallback(
+			function (...$args) use ($makeRequestCallback) {
+				$this->verifyLoginCalls++;
+				$result = $makeRequestCallback(...$args);
+				if ($result === null) {
+					throw new VoApiUnavailableException('API request failed: Connection refused');
+				}
+				return $result;
+			}
+		);
 
 		$ref = new \ReflectionProperty(UserVOAuth::class, 'apiClient');
 		$ref->setAccessible(true);
 		$ref->setValue($auth, $apiClient);
+
+		// In-memory cache: CI may run without any memcache configured.
+		$this->loginCache ??= new \OC\Memcache\ArrayCache('user_vo-login-test');
+		$ref = new \ReflectionProperty(UserVOAuth::class, 'loginCache');
+		$ref->setAccessible(true);
+		$ref->setValue($auth, $this->loginCache);
 
 		return $auth;
 	}
@@ -123,6 +152,36 @@ class UserVOAuthTest extends TestCase {
 			->where($qb->expr()->eq('backend', $qb->createNamedParameter('user_vo')))
 			->andWhere($qb->expr()->eq('uid', $qb->createNamedParameter($uid)));
 		return $qb->executeQuery()->fetch() !== false;
+	}
+
+	/** @return list<string> event types logged for $uid, oldest first */
+	private function auditEventTypes(string $uid): array {
+		$qb = $this->connection->getQueryBuilder();
+		$qb->select('event_type')->from('user_vo_audit_log')
+			->where($qb->expr()->eq('uid', $qb->createNamedParameter($uid)))
+			->orderBy('id', 'ASC');
+		return array_map(fn($row) => $row['event_type'], $qb->executeQuery()->fetchAll());
+	}
+
+	/** An existing user of this backend, the only kind that can hold app passwords. */
+	private function knownUser(string $name): string {
+		$uid = self::UID_PREFIX . $name;
+		(new UserVOAuth('https://vo.test/org', 'apiuser', 'apipass'))->storeUser($uid);
+		$this->assertTrue($this->userExistsInDb($uid));
+		return $uid;
+	}
+
+	/** Runs checkPassword() and asserts it throws instead of returning a verdict. */
+	private function assertLoginUndecided(UserVOAuth $auth, string $uid): void {
+		try {
+			$auth->checkPassword($uid, 'anypassword');
+			$this->fail('checkPassword() must throw when VereinOnline gives no definitive answer');
+		} catch (VoLoginUnavailableException $e) {
+			// Shown to unauthenticated WebDAV clients: no VO details.
+			$this->assertSame('VereinOnline is currently unavailable, please try again later', $e->getMessage());
+			$this->assertNull($e->getPrevious());
+		}
+		$this->assertContains('login_vo_unavailable', $this->auditEventTypes($uid));
 	}
 
 	public function testSuccessfulLoginReturnsUidAndStoresUser(): void {
@@ -142,39 +201,108 @@ class UserVOAuthTest extends TestCase {
 		$this->assertTrue($this->userExistsInDb($uid));
 	}
 
-	public function testFailedLoginNoResponseReturnsFalseAndDoesNotStoreUser(): void {
-		$uid = self::UID_PREFIX . 'noresponse';
-
-		$auth = $this->authWithMockedApiClient(fn() => null);
-
-		$result = $auth->checkPassword($uid, 'wrongpassword');
-
-		$this->assertFalse($result);
-		$this->assertFalse($this->userExistsInDb($uid));
+	/**
+	 * Returning false here would make NC core mark app-password tokens
+	 * invalid for good during its periodic re-check; throwing keeps them.
+	 */
+	public function testVoUnreachableThrowsForAKnownUser(): void {
+		$uid = $this->knownUser('noresponse');
+		$this->assertLoginUndecided($this->authWithMockedApiClient(fn() => null), $uid);
 	}
 
-	public function testFailedLoginErrorResponseReturnsFalse(): void {
-		$uid = self::UID_PREFIX . 'apierror';
+	/**
+	 * A name this backend doesn't know has no app passwords to keep, and a
+	 * wrong password for a local (e.g. Database) account also lands here:
+	 * false lets NC's brute-force throttle count the attempt.
+	 */
+	public function testVoUnreachableReturnsFalseForAnUnknownName(): void {
+		$uid = self::UID_PREFIX . 'unknown_noresponse';
 
-		$auth = $this->authWithMockedApiClient(
-			fn() => ['error' => 'Invalid credentials']
-		);
-
-		$result = $auth->checkPassword($uid, 'wrongpassword');
-
-		$this->assertFalse($result);
+		$this->assertFalse($this->authWithMockedApiClient(fn() => null)->checkPassword($uid, 'anypassword'));
 		$this->assertFalse($this->userExistsInDb($uid));
+		$this->assertSame(['login_vo_unavailable'], $this->auditEventTypes($uid));
 	}
 
-	public function testFailedLoginEmptyIdInResponseReturnsFalse(): void {
-		// VerifyLogin's documented failure shape is an array with an empty-string id.
-		$uid = self::UID_PREFIX . 'emptyid';
+	public function testVoErrorResponseThrowsForAKnownUser(): void {
+		// VO answers wrong credentials with [""], so {"error": ...} is a VO-side problem.
+		$uid = $this->knownUser('apierror');
+		$this->assertLoginUndecided($this->authWithMockedApiClient(fn() => ['error' => 'Access denied']), $uid);
+	}
+
+	public function testUnexpectedVerifyLoginResponsesThrowForAKnownUser(): void {
+		// Loop, not a data provider: not portable across this app's PHPUnit matrix.
+		$cases = [
+			'emptylist' => [],
+			'object' => ['unexpected' => 'shape'],
+			'nullentry' => [null],
+			'nested' => [['999']],
+			'emptyplusmore' => ['', 'x'],
+		];
+		foreach ($cases as $name => $response) {
+			$this->loginCache = null; // fresh audit dedupe per case
+			$uid = $this->knownUser('unexpected_' . $name);
+			$this->assertLoginUndecided($this->authWithMockedApiClient(fn() => $response), $uid);
+		}
+	}
+
+	public function testFailedRequestSkipsVoForAWhileAndAuditsOnce(): void {
+		$known = $this->knownUser('flag_known');
+		$unknown = self::UID_PREFIX . 'flag_unknown';
+
+		$this->assertLoginUndecided($this->authWithMockedApiClient(fn() => null), $known);
+		$this->assertSame(1, $this->verifyLoginCalls);
+
+		// Later requests, even with VO back, don't ask VO until the flag expires.
+		$auth = $this->authWithMockedApiClient(fn() => ['999']);
+		try {
+			$auth->checkPassword($known, 'anypassword');
+			$this->fail('expected VoLoginUnavailableException');
+		} catch (VoLoginUnavailableException $e) {
+			// expected
+		}
+		$this->assertFalse($auth->checkPassword($unknown, 'anypassword'));
+		$this->assertSame(1, $this->verifyLoginCalls);
+
+		$this->assertSame(['account_created', 'login_vo_unavailable'], $this->auditEventTypes($known));
+		$this->assertSame([], $this->auditEventTypes($unknown));
+	}
+
+	public function testRejectedCredentialsReturnFalse(): void {
+		// Verified against the live API: both an unknown user and a wrong
+		// password for an existing one return [""].
+		$uid = $this->knownUser('emptyid');
 
 		$auth = $this->authWithMockedApiClient(fn() => ['']);
 
-		$result = $auth->checkPassword($uid, 'wrongpassword');
+		$this->assertFalse($auth->checkPassword($uid, 'wrongpassword'));
+		$this->assertSame(['account_created', 'login_failed'], $this->auditEventTypes($uid));
+	}
 
-		$this->assertFalse($result);
+	public function testNumericVoIdIsAccepted(): void {
+		$uid = self::UID_PREFIX . 'intid';
+
+		$auth = $this->authWithMockedApiClient(function ($url) use ($uid) {
+			if (str_contains($url, 'VerifyLogin')) {
+				return [999];
+			}
+			return ['id' => '999', 'userlogin' => $uid, 'vorname' => 'Test', 'nachname' => 'User'];
+		});
+
+		$this->assertEquals($uid, $auth->checkPassword($uid, 'anypassword'));
+	}
+
+	public function testExtraEntriesAfterTheVoIdAreIgnored(): void {
+		// Only ["<id>"] has been observed; the first entry decides, as before this check existed.
+		$uid = self::UID_PREFIX . 'extraentries';
+
+		$auth = $this->authWithMockedApiClient(function ($url) use ($uid) {
+			if (str_contains($url, 'VerifyLogin')) {
+				return ['999', '1000'];
+			}
+			return ['id' => '999', 'userlogin' => $uid, 'vorname' => 'Test', 'nachname' => 'User'];
+		});
+
+		$this->assertEquals($uid, $auth->checkPassword($uid, 'anypassword'));
 	}
 
 	public function testLoginSucceedsEvenWhenPostLoginMemberFetchFails(): void {
