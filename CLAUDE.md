@@ -204,7 +204,7 @@ The plugin includes a multi-layer testing strategy:
 - `GroupNameHarmonizer`: Name truncation, Unicode handling, fallbacks
 - `UserSyncService`: Validation logic, input sanitization
 - `UserVOAuth`: `fetchUserDataFromVO()` parsing, `fetchMembersMapForUsers()` fuzzy matching
-- `ApiClient`: token creation, connection-failure handling, `makeRequestWithRetry()` retry rules and time budget
+- `ApiClient`: token creation, connection-failure handling, `makeRequestWithRetry()` retry rules and time budget, token/payload hidden from stack traces
 - `SyncUsersJob`: enable/disable flag logic, sync ordering rules
 - `GroupSyncSweepJob`: no-op-when-nothing-dirty contract, kill switch, batch cap, single-backend-per-run reuse
 - Additional service unit tests as needed
@@ -636,14 +636,24 @@ Response on success: `["user_id"]`. Wrong credentials: `[""]` (same for an unkno
 wrong password, verified against the live API).
 
 **Login outcomes** (`UserVOAuth::checkCanonicalPassword()`): returns the uid on success and `false`
-only for `[""]` (or a backend conflict). Everything else (VO unreachable after one retry, HTTP
-error, `{"error": ...}`, any other shape) throws `VoLoginUnavailableException`. This matters
-because NC core re-checks the password stored in every app-password token at most every 5 minutes
-(`Session::checkTokenCredentials()`) and marks the token invalid for good on `false`; an exception
-leaves it intact (WebDAV answers 503, clients retry). Same approach as core `user_ldap`. A fresh
-browser login while VO is down shows NC's "Internal Server Error" page and isn't throttled.
-`ApiClient::makeRequestWithRetry()` retries once on connection errors, timeouts and HTTP 5xx,
-within a 15 s total budget.
+for `[""]` (or a backend conflict). When VO gives no verdict (unreachable, HTTP error,
+`{"error": ...}`, any other shape), a user of this backend gets `VoLoginUnavailableException`. This
+matters because NC core re-checks the password stored in every app-password token at most every
+5 minutes (`Session::checkTokenCredentials()`) and marks the token invalid for good on `false`; an
+exception leaves it intact (WebDAV answers 503 with a generic message, clients retry). Same
+approach as core `user_ldap`. A fresh browser login for such a user while VO is down shows NC's
+"Internal Server Error" page and isn't throttled. Any other name gets `false` instead: it has no
+tokens to keep, and NC's brute-force throttle must still count e.g. a wrong password for a local
+admin account, which NC also passes to this backend.
+
+During an outage:
+- `ApiClient::makeRequestWithRetry()` retries once, only when the request never reached VO
+  (DNS, connection refused, connect timeout, TLS handshake), within a 15 s total budget. Read
+  timeouts and 5xx are not retried, so a wrong password never counts twice toward a VO lockout.
+- A failed request sets a 60 s "VO down" flag in the distributed cache; until it expires logins
+  don't ask VO at all (NC keeps re-checking a token on every request until one check succeeds).
+- `login_vo_unavailable` is audited at most once per 15 minutes. Without a memcache, neither
+  limit applies.
 
 **GetMember** - Fetch user data:
 ```

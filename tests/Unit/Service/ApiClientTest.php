@@ -202,40 +202,54 @@ class ApiClientTest extends TestCase {
         $this->assertSame(0, $this->pauses);
     }
 
-    public function testRetriesOnceAfterConnectionFailure(): void {
-        $this->postSequence([new \Exception('Connection refused'), $this->mockResponse(200, '["42"]')]);
+    /** Guzzle's wording for cURL failures, see failedBeforeSending(). */
+    private const REFUSED = 'cURL error 7: Failed to connect to vo.example port 443 after 3 ms: Could not connect to server (see https://curl.se/libcurl/c/libcurl-errors.html) for https://vo.example/';
+    private const CONNECT_TIMEOUT = 'cURL error 28: Connection timed out after 5001 milliseconds (see https://curl.se/libcurl/c/libcurl-errors.html) for https://vo.example/';
 
-        $this->assertSame(['42'], $this->retryingClient()->makeRequestWithRetry('https://vo.example/', [], 'A/t/t'));
-        $this->assertSame(1, $this->pauses);
-    }
-
-    public function testRetriesOnceAfterHttp5xx(): void {
-        $this->postSequence([$this->mockResponse(503, 'busy'), $this->mockResponse(200, '[""]')]);
-
-        $this->assertSame([''], $this->retryingClient()->makeRequestWithRetry('https://vo.example/', [], 'A/t/t'));
+    public function testRetriesOnceWhenTheRequestWasNeverSent(): void {
+        // Loop, not a data provider: not portable across this app's PHPUnit matrix.
+        $cases = [
+            'DNS' => 'cURL error 6: Could not resolve host: vo.example (see https://curl.se/libcurl/c/libcurl-errors.html)',
+            'refused' => self::REFUSED,
+            'connect timeout' => self::CONNECT_TIMEOUT,
+            'resolve timeout' => 'cURL error 28: Resolving timed out after 5000 milliseconds (see https://curl.se/libcurl/c/libcurl-errors.html)',
+            'TLS handshake' => 'cURL error 35: OpenSSL SSL_connect: Connection reset by peer (see https://curl.se/libcurl/c/libcurl-errors.html)',
+        ];
+        foreach ($cases as $name => $message) {
+            $this->client = $this->createMock(IClient::class);
+            $this->pauses = 0;
+            $this->postSequence([new \Exception($message), $this->mockResponse(200, '["42"]')]);
+            $this->assertSame(['42'], $this->retryingClient()->makeRequestWithRetry('https://vo.example/', [], 'A/t/t'), $name);
+            $this->assertSame(1, $this->pauses, $name);
+        }
     }
 
     public function testThrowsWhenRetryFailsToo(): void {
-        $this->postSequence([new \Exception('Connection refused'), new \Exception('Connection refused')]);
+        $this->postSequence([new \Exception(self::REFUSED), new \Exception(self::REFUSED)]);
 
         $this->expectException(VoApiUnavailableException::class);
-        $this->expectExceptionMessageMatches('/Connection refused/');
+        $this->expectExceptionMessageMatches('/Failed to connect/');
         $this->retryingClient()->makeRequestWithRetry('https://vo.example/', [], 'A/t/t');
     }
 
-    public function testNoRetryOnNonTransientFailure(): void {
-        // Loop, not a data provider: not portable across this app's PHPUnit matrix.
+    /** VO may already have seen these requests: a retry could count a wrong password twice. */
+    public function testNoRetryWhenTheRequestMayHaveReachedVo(): void {
         $cases = [
-            '401' => [401, ''],
-            '403' => [403, ''],
-            '404' => [404, ''],
-            'malformed JSON' => [200, '{not json'],
-            'non-array JSON' => [200, 'true'],
+            'read timeout' => new \Exception('cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes received (see https://curl.se/libcurl/c/libcurl-errors.html)'),
+            'empty reply' => new \Exception('cURL error 52: Empty reply from server (see https://curl.se/libcurl/c/libcurl-errors.html)'),
+            'other exception' => new \Exception('Connection refused'),
+            '500' => $this->mockResponse(500, ''),
+            '503' => $this->mockResponse(503, 'busy'),
+            '401' => $this->mockResponse(401, ''),
+            '403' => $this->mockResponse(403, ''),
+            '404' => $this->mockResponse(404, ''),
+            'malformed JSON' => $this->mockResponse(200, '{not json'),
+            'non-array JSON' => $this->mockResponse(200, 'true'),
         ];
-        foreach ($cases as $name => [$status, $body]) {
+        foreach ($cases as $name => $outcome) {
             $this->client = $this->createMock(IClient::class);
             $this->pauses = 0;
-            $this->postSequence([$this->mockResponse($status, $body)]);
+            $this->postSequence([$outcome]);
             try {
                 $this->retryingClient()->makeRequestWithRetry('https://vo.example/', [], 'A/t/t');
                 $this->fail("$name: expected VoApiUnavailableException");
@@ -245,21 +259,21 @@ class ApiClientTest extends TestCase {
         }
     }
 
-    public function testRetryGetsOnlyTheRemainingBudgetAfterATimeout(): void {
-        $this->postSeconds = 10.0; // first attempt runs into the full timeout
+    public function testRetryGetsOnlyTheRemainingBudget(): void {
+        $this->postSeconds = 9.0; // e.g. a slow DNS lookup before the connect timeout
         $options = [];
-        $this->postSequence([new \Exception('Operation timed out'), $this->mockResponse(200, '["42"]')], $options);
+        $this->postSequence([new \Exception(self::CONNECT_TIMEOUT), $this->mockResponse(200, '["42"]')], $options);
 
         $this->retryingClient()->makeRequestWithRetry('https://vo.example/', [], 'A/t/t');
 
         $this->assertEquals(10.0, $options[0]['timeout']);
-        $this->assertEquals(4.5, $options[1]['timeout']);
-        $this->assertEquals(4.5, $options[1]['connect_timeout']);
+        $this->assertEquals(5.5, $options[1]['timeout']);
+        $this->assertEquals(5.0, $options[1]['connect_timeout']);
     }
 
     public function testNoRetryWhenBudgetIsUsedUp(): void {
         $this->postSeconds = 13.0;
-        $this->postSequence([new \Exception('Operation timed out')]);
+        $this->postSequence([new \Exception(self::CONNECT_TIMEOUT)]);
 
         $this->expectException(VoApiUnavailableException::class);
         $this->retryingClient()->makeRequestWithRetry('https://vo.example/', [], 'A/t/t');
@@ -267,11 +281,20 @@ class ApiClientTest extends TestCase {
 
     public function testFastFailureRetryKeepsTheNormalTimeouts(): void {
         $options = [];
-        $this->postSequence([new \Exception('Connection refused'), $this->mockResponse(200, '["42"]')], $options);
+        $this->postSequence([new \Exception(self::REFUSED), $this->mockResponse(200, '["42"]')], $options);
 
         $this->retryingClient()->makeRequestWithRetry('https://vo.example/', [], 'A/t/t');
 
         $this->assertEquals(10.0, $options[1]['timeout']);
         $this->assertEquals(5.0, $options[1]['connect_timeout']);
+    }
+
+    public function testTokenAndPayloadAreHiddenFromStackTraces(): void {
+        foreach (['makeRequest', 'makeRequestWithRetry'] as $method) {
+            $params = (new \ReflectionMethod(ApiClient::class, $method))->getParameters();
+            foreach ([$params[1], $params[2]] as $param) {
+                $this->assertNotEmpty($param->getAttributes(\SensitiveParameter::class), "$method \$" . $param->getName());
+            }
+        }
     }
 }

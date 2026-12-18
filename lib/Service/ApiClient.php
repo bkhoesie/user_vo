@@ -40,7 +40,12 @@ class ApiClient {
      * @return array|null Response data or null on failure (when throwOnError=false)
      * @throws \Exception When throwOnError=true and request fails
      */
-    public function makeRequest(string $url, array $data, string $token, bool $throwOnError = true): ?array {
+    public function makeRequest(
+        string $url,
+        #[\SensitiveParameter] array $data,
+        #[\SensitiveParameter] string $token,
+        bool $throwOnError = true
+    ): ?array {
         $result = $this->attempt($url, $data, $token, self::TIMEOUT_SECONDS, self::CONNECT_TIMEOUT_SECONDS);
         if ($result['error'] === null) {
             return $result['data'];
@@ -54,17 +59,23 @@ class ApiClient {
     }
 
     /**
-     * Like makeRequest(), but retries once after a short pause on a transport
-     * failure (exception, timeout, HTTP 5xx). The retry gets only what is left
-     * of RETRY_BUDGET_SECONDS, so a login never waits much longer than before.
+     * Like makeRequest(), but retries once after a short pause when the request
+     * certainly never reached VO (DNS failure, connection refused or timed out).
+     * Read timeouts and HTTP 5xx are not retried: VO may already have counted
+     * the attempt, and a wrong password must not count twice toward a lockout.
+     * The retry gets only what is left of RETRY_BUDGET_SECONDS.
      *
      * @throws VoApiUnavailableException When no usable response arrived
      */
-    public function makeRequestWithRetry(string $url, array $data, string $token): array {
+    public function makeRequestWithRetry(
+        string $url,
+        #[\SensitiveParameter] array $data,
+        #[\SensitiveParameter] string $token
+    ): array {
         $start = $this->now();
         $result = $this->attempt($url, $data, $token, self::TIMEOUT_SECONDS, self::CONNECT_TIMEOUT_SECONDS);
 
-        if ($result['error'] !== null && $result['transient']) {
+        if ($result['error'] !== null && $result['retryable']) {
             $remaining = self::RETRY_BUDGET_SECONDS - ($this->now() - $start) - self::RETRY_PAUSE_MICROSECONDS / 1e6;
             if ($remaining >= self::MIN_RETRY_TIMEOUT_SECONDS) {
                 $this->logger->warning($result['error'] . ' - retrying once', ['app' => 'user_vo', 'url' => $url]);
@@ -86,12 +97,17 @@ class ApiClient {
     }
 
     /**
-     * One POST to VO. 'transient' marks failures worth retrying: VO or the
-     * network may answer differently a moment later.
+     * One POST to VO. 'retryable' marks failures where the request was never sent.
      *
-     * @return array{data: ?array, error: ?string, transient: bool}
+     * @return array{data: ?array, error: ?string, retryable: bool}
      */
-    private function attempt(string $url, array $data, string $token, float $timeout, float $connectTimeout): array {
+    private function attempt(
+        string $url,
+        #[\SensitiveParameter] array $data,
+        #[\SensitiveParameter] string $token,
+        float $timeout,
+        float $connectTimeout
+    ): array {
         try {
             $response = $this->clientService->newClient()->post($url, [
                 'headers' => [
@@ -106,26 +122,38 @@ class ApiClient {
                 'http_errors' => false,
             ]);
         } catch (\Exception $e) {
-            return ['data' => null, 'error' => 'API request failed: ' . $e->getMessage(), 'transient' => true];
+            return ['data' => null, 'error' => 'API request failed: ' . $e->getMessage(), 'retryable' => self::failedBeforeSending($e)];
         }
 
         $httpCode = $response->getStatusCode();
 
         if ($httpCode === 401 || $httpCode === 403) {
-            return ['data' => null, 'error' => 'Authentication failed (HTTP ' . $httpCode . ')', 'transient' => false];
+            return ['data' => null, 'error' => 'Authentication failed (HTTP ' . $httpCode . ')', 'retryable' => false];
         }
 
         if ($httpCode !== 200) {
-            return ['data' => null, 'error' => 'API request returned HTTP ' . $httpCode, 'transient' => $httpCode >= 500];
+            return ['data' => null, 'error' => 'API request returned HTTP ' . $httpCode, 'retryable' => false];
         }
 
         $body = $response->getBody();
         $decoded = is_string($body) ? json_decode($body, true) : null;
         if (!is_array($decoded)) {
-            return ['data' => null, 'error' => 'API returned invalid or non-array JSON response', 'transient' => false];
+            return ['data' => null, 'error' => 'API returned invalid or non-array JSON response', 'retryable' => false];
         }
 
-        return ['data' => $decoded, 'error' => null, 'transient' => false];
+        return ['data' => $decoded, 'error' => null, 'retryable' => false];
+    }
+
+    /**
+     * Guzzle reports cURL failures as "cURL error <errno>: <curl text>". Only
+     * these happen before any request byte is sent: 6 (DNS), 7 (connect),
+     * 35 (TLS handshake), and 28 while still resolving or connecting.
+     */
+    private static function failedBeforeSending(\Exception $e): bool {
+        return preg_match(
+            '/^cURL error (?:6|7|35): |^cURL error 28: (?:Connection|Resolving) timed out/',
+            $e->getMessage()
+        ) === 1;
     }
 
     /** @return float Seconds, for the retry budget. Overridden in tests. */
