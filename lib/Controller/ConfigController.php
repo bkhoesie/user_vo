@@ -196,7 +196,7 @@ class ConfigController extends Controller {
 	 * @param string $password API password
 	 * @return array ['success' => bool, 'message' => string]
 	 */
-	private function testApiConnection(string $apiUrl, string $username, string $password): array {
+	private function testApiConnection(string $apiUrl, string $username, #[\SensitiveParameter] string $password): array {
 		$token = 'A/' . $username . '/' . md5($password);
 		$url = rtrim($apiUrl, '/') . '/?api=VerifyLogin';
 
@@ -219,7 +219,8 @@ class ConfigController extends Controller {
 		// Check for authentication/authorization errors
 		// VereinOnline API returns {"error":"Zugriff verweigert..."} for invalid credentials
 		if (is_array($response) && isset($response['error'])) {
-			$errorMessage = $response['error'];
+			// Not always a string: anything else would make stripos() throw a TypeError.
+			$errorMessage = is_scalar($response['error']) ? (string)$response['error'] : (string)json_encode($response['error']);
 			// Check for German "Zugriff verweigert" (Access denied) or English auth errors
 			if (stripos($errorMessage, 'zugriff verweigert') !== false ||
 				stripos($errorMessage, 'access denied') !== false ||

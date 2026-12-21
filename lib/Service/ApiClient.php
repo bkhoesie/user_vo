@@ -4,6 +4,8 @@ declare(strict_types=1);
 namespace OCA\UserVO\Service;
 
 use OCA\UserVO\Service\Exception\VoApiUnavailableException;
+use OCA\UserVO\Service\Exception\VoApiUnreachableException;
+use OCP\Http\Client\LocalServerException;
 use OCP\Http\Client\IClientService;
 use Psr\Log\LoggerInterface;
 
@@ -63,9 +65,11 @@ class ApiClient {
      * certainly never reached VO (DNS failure, connection refused or timed out).
      * Read timeouts and HTTP 5xx are not retried: VO may already have counted
      * the attempt, and a wrong password must not count twice toward a lockout.
-     * The retry gets only what is left of RETRY_BUDGET_SECONDS.
+     * The retry gets only what is left of RETRY_BUDGET_SECONDS (NC's own DNS
+     * lookup for DNS pinning runs outside it).
      *
-     * @throws VoApiUnavailableException When no usable response arrived
+     * @throws VoApiUnreachableException When VO could not be reached
+     * @throws VoApiUnavailableException When VO answered, but not usably
      */
     public function makeRequestWithRetry(
         string $url,
@@ -91,15 +95,19 @@ class ApiClient {
         if ($result['data'] === null) {
             $error = $result['error'] ?? 'API request failed';
             $this->logger->error($error, ['app' => 'user_vo', 'url' => $url]);
+            if ($result['unreachable']) {
+                throw new VoApiUnreachableException($error);
+            }
             throw new VoApiUnavailableException($error);
         }
         return $result['data'];
     }
 
     /**
-     * One POST to VO. 'retryable' marks failures where the request was never sent.
+     * One POST to VO. 'unreachable': no HTTP answer at all. 'retryable': the
+     * request was never sent.
      *
-     * @return array{data: ?array, error: ?string, retryable: bool}
+     * @return array{data: ?array, error: ?string, retryable: bool, unreachable: bool}
      */
     private function attempt(
         string $url,
@@ -108,13 +116,17 @@ class ApiClient {
         float $timeout,
         float $connectTimeout
     ): array {
+        $body = json_encode($data);
+        if ($body === false) {
+            return ['data' => null, 'error' => 'Request data could not be encoded as JSON', 'retryable' => false, 'unreachable' => false];
+        }
         try {
             $response = $this->clientService->newClient()->post($url, [
                 'headers' => [
                     'Content-Type' => 'application/json',
                     'Authorization' => $token,
                 ],
-                'body' => json_encode($data),
+                'body' => $body,
                 'timeout' => $timeout,
                 'connect_timeout' => $connectTimeout,
                 // Handle non-2xx status codes ourselves below (matching the previous
@@ -122,34 +134,39 @@ class ApiClient {
                 'http_errors' => false,
             ]);
         } catch (\Exception $e) {
-            return ['data' => null, 'error' => 'API request failed: ' . $e->getMessage(), 'retryable' => self::failedBeforeSending($e)];
+            return ['data' => null, 'error' => 'API request failed: ' . $e->getMessage(), 'retryable' => self::failedBeforeSending($e), 'unreachable' => true];
         }
 
         $httpCode = $response->getStatusCode();
 
         if ($httpCode === 401 || $httpCode === 403) {
-            return ['data' => null, 'error' => 'Authentication failed (HTTP ' . $httpCode . ')', 'retryable' => false];
+            return ['data' => null, 'error' => 'Authentication failed (HTTP ' . $httpCode . ')', 'retryable' => false, 'unreachable' => false];
         }
 
         if ($httpCode !== 200) {
-            return ['data' => null, 'error' => 'API request returned HTTP ' . $httpCode, 'retryable' => false];
+            return ['data' => null, 'error' => 'API request returned HTTP ' . $httpCode, 'retryable' => false, 'unreachable' => false];
         }
 
         $body = $response->getBody();
         $decoded = is_string($body) ? json_decode($body, true) : null;
         if (!is_array($decoded)) {
-            return ['data' => null, 'error' => 'API returned invalid or non-array JSON response', 'retryable' => false];
+            return ['data' => null, 'error' => 'API returned invalid or non-array JSON response', 'retryable' => false, 'unreachable' => false];
         }
 
-        return ['data' => $decoded, 'error' => null, 'retryable' => false];
+        return ['data' => $decoded, 'error' => null, 'retryable' => false, 'unreachable' => false];
     }
 
     /**
      * Guzzle reports cURL failures as "cURL error <errno>: <curl text>". Only
      * these happen before any request byte is sent: 6 (DNS), 7 (connect),
-     * 35 (TLS handshake), and 28 while still resolving or connecting.
+     * 35 (TLS handshake), and 28 while still resolving or connecting. With
+     * allow_local_remote_servers off (the default), NC resolves the host
+     * itself and reports a failed lookup as a LocalServerException.
      */
     private static function failedBeforeSending(\Exception $e): bool {
+        if ($e instanceof LocalServerException) {
+            return str_starts_with($e->getMessage(), 'No DNS record found for ');
+        }
         return preg_match(
             '/^cURL error (?:6|7|35): |^cURL error 28: (?:Connection|Resolving) timed out/',
             $e->getMessage()
@@ -176,7 +193,7 @@ class ApiClient {
      * @param string $password VO API password
      * @return string Token in format: A/{username}/{md5(password)}
      */
-    public function createToken(string $username, string $password): string {
+    public function createToken(string $username, #[\SensitiveParameter] string $password): string {
         return 'A/' . $username . '/' . md5($password);
     }
 }

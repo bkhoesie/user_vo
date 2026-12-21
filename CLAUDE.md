@@ -648,12 +648,22 @@ admin account, which NC also passes to this backend.
 
 During an outage:
 - `ApiClient::makeRequestWithRetry()` retries once, only when the request never reached VO
-  (DNS, connection refused, connect timeout, TLS handshake), within a 15 s total budget. Read
+  (DNS, connection refused, connect timeout, TLS handshake), within a 15 s total budget. With
+  `allow_local_remote_servers` off (the default) NC resolves the host itself and reports a failed
+  lookup as `LocalServerException` "No DNS record found"; that lookup runs outside the budget. Read
   timeouts and 5xx are not retried, so a wrong password never counts twice toward a VO lockout.
-- A failed request sets a 60 s "VO down" flag in the distributed cache; until it expires logins
-  don't ask VO at all (NC keeps re-checking a token on every request until one check succeeds).
-- `login_vo_unavailable` is audited at most once per 15 minutes. Without a memcache, neither
-  limit applies.
+- VO unreachable (`VoApiUnreachableException`: no HTTP answer at all) sets a 60 s "VO down" flag in
+  the distributed cache; until it expires logins don't ask VO at all (NC keeps re-checking a token
+  on every request until one check succeeds). For the following 15 minutes only one request at a
+  time asks VO (`add()`-based probe lock); the others get the exception at once, so a hanging VO
+  can't use up the PHP workers. The very first burst of an outage is not covered.
+- VO answering unusably (HTTP error, non-JSON, `{"error": ...}`, other shapes) may depend on the
+  request, so it only blocks that one login name for 60 s: crafted input can't block everyone.
+  Login names or passwords that aren't valid UTF-8 are refused without asking VO.
+- `login_vo_unavailable` is audited at most once per 15 minutes. Without a memcache, none of these
+  limits apply. Known trade-off: during an outage known names answer 503 and others 401, so
+  usernames can be told apart; counting the 503s in the brute-force throttle would throttle
+  legitimate clients after every outage.
 
 **GetMember** - Fetch user data:
 ```

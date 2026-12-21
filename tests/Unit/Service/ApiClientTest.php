@@ -3,6 +3,8 @@ namespace OCA\UserVO\Tests\Unit\Service;
 
 use OCA\UserVO\Service\ApiClient;
 use OCA\UserVO\Service\Exception\VoApiUnavailableException;
+use OCA\UserVO\Service\Exception\VoApiUnreachableException;
+use OCP\Http\Client\LocalServerException;
 use OCP\Http\Client\IClient;
 use OCP\Http\Client\IClientService;
 use OCP\Http\Client\IResponse;
@@ -214,11 +216,13 @@ class ApiClientTest extends TestCase {
             'connect timeout' => self::CONNECT_TIMEOUT,
             'resolve timeout' => 'cURL error 28: Resolving timed out after 5000 milliseconds (see https://curl.se/libcurl/c/libcurl-errors.html)',
             'TLS handshake' => 'cURL error 35: OpenSSL SSL_connect: Connection reset by peer (see https://curl.se/libcurl/c/libcurl-errors.html)',
+            // NC's own lookup with allow_local_remote_servers off (the default)
+            'NC DNS pinning' => new LocalServerException('No DNS record found for vo.example'),
         ];
-        foreach ($cases as $name => $message) {
+        foreach ($cases as $name => $failure) {
             $this->client = $this->createMock(IClient::class);
             $this->pauses = 0;
-            $this->postSequence([new \Exception($message), $this->mockResponse(200, '["42"]')]);
+            $this->postSequence([is_string($failure) ? new \Exception($failure) : $failure, $this->mockResponse(200, '["42"]')]);
             $this->assertSame(['42'], $this->retryingClient()->makeRequestWithRetry('https://vo.example/', [], 'A/t/t'), $name);
             $this->assertSame(1, $this->pauses, $name);
         }
@@ -238,6 +242,7 @@ class ApiClientTest extends TestCase {
             'read timeout' => new \Exception('cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes received (see https://curl.se/libcurl/c/libcurl-errors.html)'),
             'empty reply' => new \Exception('cURL error 52: Empty reply from server (see https://curl.se/libcurl/c/libcurl-errors.html)'),
             'other exception' => new \Exception('Connection refused'),
+            'local access rules' => new LocalServerException('Host "10.0.0.1" (vo.example:443) violates local access rules'),
             '500' => $this->mockResponse(500, ''),
             '503' => $this->mockResponse(503, 'busy'),
             '401' => $this->mockResponse(401, ''),
@@ -289,6 +294,37 @@ class ApiClientTest extends TestCase {
         $this->assertEquals(5.0, $options[1]['connect_timeout']);
     }
 
+    /** Only "no answer at all" is VO-wide; a bad answer may depend on the request. */
+    public function testUnreachableIsToldApartFromABadAnswer(): void {
+        $cases = [
+            'refused' => [new \Exception(self::REFUSED), true],
+            'read timeout' => [new \Exception('cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes received'), true],
+            '500' => [$this->mockResponse(500, ''), false],
+            '403' => [$this->mockResponse(403, ''), false],
+            'non-array JSON' => [$this->mockResponse(200, 'true'), false],
+        ];
+        foreach ($cases as $name => [$outcome, $unreachable]) {
+            $this->client = $this->createMock(IClient::class);
+            $this->postSequence([$outcome, $outcome]);
+            try {
+                $this->retryingClient()->makeRequestWithRetry('https://vo.example/', [], 'A/t/t');
+                $this->fail("$name: expected VoApiUnavailableException");
+            } catch (VoApiUnavailableException $e) {
+                $this->assertSame($unreachable, $e instanceof VoApiUnreachableException, $name);
+            }
+        }
+    }
+
+    public function testUnencodableDataIsNotSent(): void {
+        $this->client->expects($this->never())->method('post');
+        try {
+            $this->retryingClient()->makeRequestWithRetry('https://vo.example/', ['user' => "bad\xff"], 'A/t/t');
+            $this->fail('expected VoApiUnavailableException');
+        } catch (VoApiUnavailableException $e) {
+            $this->assertNotInstanceOf(VoApiUnreachableException::class, $e);
+        }
+    }
+
     public function testTokenAndPayloadAreHiddenFromStackTraces(): void {
         foreach (['makeRequest', 'makeRequestWithRetry'] as $method) {
             $params = (new \ReflectionMethod(ApiClient::class, $method))->getParameters();
@@ -296,5 +332,7 @@ class ApiClientTest extends TestCase {
                 $this->assertNotEmpty($param->getAttributes(\SensitiveParameter::class), "$method \$" . $param->getName());
             }
         }
+        $password = (new \ReflectionMethod(ApiClient::class, 'createToken'))->getParameters()[1];
+        $this->assertNotEmpty($password->getAttributes(\SensitiveParameter::class), 'createToken $password');
     }
 }

@@ -3,6 +3,7 @@ namespace OCA\UserVO\Tests\Integration;
 
 use OCA\UserVO\Service\ApiClient;
 use OCA\UserVO\Service\Exception\VoApiUnavailableException;
+use OCA\UserVO\Service\Exception\VoApiUnreachableException;
 use OCA\UserVO\Service\Exception\VoLoginUnavailableException;
 use OCA\UserVO\UserVOAuth;
 use OCP\IDBConnection;
@@ -121,13 +122,14 @@ class UserVOAuthTest extends TestCase {
 			->disableOriginalConstructor()
 			->getMock();
 		$apiClient->method('makeRequest')->willReturnCallback($makeRequestCallback);
-		// Same callback; null stands for "no usable response" as with makeRequest().
+		// Same callback; null stands for "VO unreachable". To simulate VO
+		// answering unusably, the callback throws VoApiUnavailableException.
 		$apiClient->method('makeRequestWithRetry')->willReturnCallback(
 			function (...$args) use ($makeRequestCallback) {
 				$this->verifyLoginCalls++;
 				$result = $makeRequestCallback(...$args);
 				if ($result === null) {
-					throw new VoApiUnavailableException('API request failed: Connection refused');
+					throw new VoApiUnreachableException('API request failed: Connection refused');
 				}
 				return $result;
 			}
@@ -265,6 +267,75 @@ class UserVOAuthTest extends TestCase {
 
 		$this->assertSame(['account_created', 'login_vo_unavailable'], $this->auditEventTypes($known));
 		$this->assertSame([], $this->auditEventTypes($unknown));
+	}
+
+	public function testBadAnswerBacksOffOnlyForThatUser(): void {
+		// A bad answer may depend on the request, so it must not block everyone.
+		$cases = [
+			'http500' => fn() => throw new VoApiUnavailableException('API request returned HTTP 500'),
+			'errorshape' => fn() => ['error' => 'Access denied'],
+		];
+		foreach ($cases as $name => $badAnswer) {
+			$this->loginCache = null;
+			$this->verifyLoginCalls = 0;
+			$affected = $this->knownUser('backoff_affected_' . $name);
+			$other = $this->knownUser('backoff_other_' . $name);
+
+			$this->assertLoginUndecided($this->authWithMockedApiClient($badAnswer), $affected);
+			$this->assertSame(1, $this->verifyLoginCalls, $name);
+
+			// VO back to normal: the affected user waits out the backoff, others don't.
+			$auth = $this->authWithMockedApiClient(fn($url) => str_contains($url, 'VerifyLogin') ? ['999'] : null);
+			try {
+				$auth->checkPassword($affected, 'anypassword');
+				$this->fail("$name: expected VoLoginUnavailableException");
+			} catch (VoLoginUnavailableException $e) {
+				// expected
+			}
+			$this->assertSame(1, $this->verifyLoginCalls, $name);
+			$this->assertSame($other, $auth->checkPassword($other, 'anypassword'), $name);
+			$this->assertSame(2, $this->verifyLoginCalls, $name);
+		}
+	}
+
+	public function testOnlyOneRequestAtATimeAsksVoAfterAnOutage(): void {
+		$uid = $this->knownUser('probe');
+		$auth = $this->authWithMockedApiClient(fn($url) => str_contains($url, 'VerifyLogin') ? ['999'] : null);
+		$suffix = '_' . md5('https://vo.test/org');
+		// VO was unreachable a while ago, and another request is asking it right now.
+		$this->loginCache->set('vo_recovery' . $suffix, 1, 900);
+		$this->loginCache->set('vo_probe' . $suffix, 1, 20);
+
+		try {
+			$auth->checkPassword($uid, 'anypassword');
+			$this->fail('expected VoLoginUnavailableException');
+		} catch (VoLoginUnavailableException $e) {
+			// expected
+		}
+		$this->assertSame(0, $this->verifyLoginCalls);
+
+		// That probe is done: the next request asks VO, and VO's answer ends the recovery phase.
+		$this->loginCache->remove('vo_probe' . $suffix);
+		$this->assertSame($uid, $auth->checkPassword($uid, 'anypassword'));
+		$this->assertSame(1, $this->verifyLoginCalls);
+		$this->assertNull($this->loginCache->get('vo_recovery' . $suffix));
+		$this->assertNull($this->loginCache->get('vo_probe' . $suffix));
+	}
+
+	public function testUnreachableVoStartsTheRecoveryPhase(): void {
+		$uid = $this->knownUser('recovery');
+		$this->assertLoginUndecided($this->authWithMockedApiClient(fn() => null), $uid);
+		$suffix = '_' . md5('https://vo.test/org');
+		$this->assertNotNull($this->loginCache->get('vo_down' . $suffix));
+		$this->assertNotNull($this->loginCache->get('vo_recovery' . $suffix));
+		$this->assertNull($this->loginCache->get('vo_probe' . $suffix), 'probe lock must be released');
+	}
+
+	public function testInvalidUtf8IsRejectedWithoutAskingVo(): void {
+		$auth = $this->authWithMockedApiClient(fn() => ['999']);
+		$this->assertFalse($auth->checkPassword(self::UID_PREFIX . "bad\xff", 'anypassword'));
+		$this->assertFalse($auth->checkPassword(self::UID_PREFIX . 'badpassword', "pass\xff"));
+		$this->assertSame(0, $this->verifyLoginCalls);
 	}
 
 	public function testRejectedCredentialsReturnFalse(): void {
