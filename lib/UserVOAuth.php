@@ -18,6 +18,7 @@ use OCA\UserVO\Service\ApiClient;
 use OCA\UserVO\Service\AuditLogService;
 use OCA\UserVO\Service\ConfigService;
 use OCA\UserVO\Service\GroupSyncLedgerService;
+use OCA\UserVO\Service\LoginBackoffStore;
 use OCA\UserVO\Service\Exception\VoApiUnavailableException;
 use OCA\UserVO\Service\Exception\VoApiUnreachableException;
 use OCA\UserVO\Service\Exception\VoGroupDataUnusableException;
@@ -37,8 +38,11 @@ class UserVOAuth extends Base {
     private const VO_DOWN_TTL_SECONDS = 60;
     /** After VO was unreachable, only one request at a time asks VO for this long. */
     private const VO_RECOVERY_SECONDS = 900;
-    /** Longer than ApiClient's retry budget, so a crashed probe can't block for long. */
-    private const VO_PROBE_TTL_SECONDS = 20;
+    /**
+     * Probe lock lifetime: well above ApiClient's retry budget plus NC's own
+     * DNS lookups, short enough that a crashed probe can't block for long.
+     */
+    private const VO_PROBE_TTL_SECONDS = 120;
     /** At most one login_vo_unavailable audit entry per this interval. */
     private const VO_DOWN_AUDIT_INTERVAL_SECONDS = 900;
 
@@ -52,7 +56,7 @@ class UserVOAuth extends Base {
     private AuditLogService $auditLogService;
     /** @var array|null Request-scoped memo for fetchAllGroups() - see that method. */
     private ?array $liveGroupsFetchMemo = null;
-    private ?\OCP\ICache $loginCache = null;
+    private ?LoginBackoffStore $loginCache = null;
 
     public function __construct($apiUrl = null, $username = null, #[\SensitiveParameter] $password = null, IConfig $config = null) {
         parent::__construct('user_vo');
@@ -147,7 +151,8 @@ class UserVOAuth extends Base {
         }
         // Each probe may wait out the retry budget; one at a time keeps PHP workers free.
         $probing = $cache->get($recoveryKey) !== null;
-        if ($probing && !$cache->add($probeKey, 1, self::VO_PROBE_TTL_SECONDS)) {
+        $probeToken = bin2hex(random_bytes(8));
+        if ($probing && !$cache->add($probeKey, $probeToken, self::VO_PROBE_TTL_SECONDS)) {
             return $this->loginUndecided((string)$uid, 'Another request is checking whether VereinOnline is reachable again');
         }
 
@@ -166,16 +171,16 @@ class UserVOAuth extends Base {
                 $cache->remove($recoveryKey);
             }
         } catch (VoApiUnreachableException $e) {
-            $cache->set($downKey, 1, self::VO_DOWN_TTL_SECONDS);
-            $cache->set($recoveryKey, 1, self::VO_RECOVERY_SECONDS);
+            $cache->set($downKey, '1', self::VO_DOWN_TTL_SECONDS);
+            $cache->set($recoveryKey, '1', self::VO_RECOVERY_SECONDS);
             return $this->loginUndecided((string)$uid, 'VereinOnline request failed: ' . $e->getMessage());
         } catch (VoApiUnavailableException $e) {
-            // VO answered, so this may depend on the request: back off for this user only.
-            $cache->set($userKey, 1, self::VO_DOWN_TTL_SECONDS);
+            // The request reached VO, so this may depend on it: back off for this name only.
+            $cache->set($userKey, '1', self::VO_DOWN_TTL_SECONDS, true);
             return $this->loginUndecided((string)$uid, 'VereinOnline request failed: ' . $e->getMessage());
         } finally {
             if ($probing) {
-                $cache->remove($probeKey);
+                $cache->removeIfEquals($probeKey, $probeToken);
             }
         }
 
@@ -230,7 +235,7 @@ class UserVOAuth extends Base {
         // is a VO-side problem, not a verdict on the password.
         $shape = json_encode(self::describeUnexpectedShape($response));
         logger('user_vo')->error('Unexpected VerifyLogin response from VereinOnline: ' . $shape, ['uid' => $uid]);
-        $cache->set($userKey, 1, self::VO_DOWN_TTL_SECONDS);
+        $cache->set($userKey, '1', self::VO_DOWN_TTL_SECONDS, true);
         return $this->loginUndecided((string)$uid, 'Unexpected VerifyLogin response from VereinOnline: ' . $shape);
     }
 
@@ -246,7 +251,7 @@ class UserVOAuth extends Base {
     private function loginUndecided(string $uid, string $reason): bool {
         $known = $this->userExists($uid);
         $auditKey = $this->loginCacheKey('vo_down_audited');
-        if ($this->loginCache()->add($auditKey, 1, self::VO_DOWN_AUDIT_INTERVAL_SECONDS)) {
+        if ($this->loginCache()->add($auditKey, '1', self::VO_DOWN_AUDIT_INTERVAL_SECONDS)) {
             $this->auditLogService->log('login_vo_unavailable', $uid, null, $reason
                 . ($known ? ' - login not decided, app passwords kept' : ' - login refused, not a user of this app')
                 . ' (further entries suppressed for ' . (self::VO_DOWN_AUDIT_INTERVAL_SECONDS / 60) . ' min)');
@@ -262,8 +267,8 @@ class UserVOAuth extends Base {
         return $name . '_' . md5((string)$this->apiUrl);
     }
 
-    private function loginCache(): \OCP\ICache {
-        return $this->loginCache ??= \OC::$server->get(\OCP\ICacheFactory::class)->createDistributed('user_vo-login');
+    private function loginCache(): LoginBackoffStore {
+        return $this->loginCache ??= \OC::$server->get(LoginBackoffStore::class);
     }
 
 

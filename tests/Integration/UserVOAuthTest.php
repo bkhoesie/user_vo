@@ -5,7 +5,10 @@ use OCA\UserVO\Service\ApiClient;
 use OCA\UserVO\Service\Exception\VoApiUnavailableException;
 use OCA\UserVO\Service\Exception\VoApiUnreachableException;
 use OCA\UserVO\Service\Exception\VoLoginUnavailableException;
+use OCA\UserVO\Service\LoginBackoffStore;
 use OCA\UserVO\UserVOAuth;
+use OCP\ICacheFactory;
+use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\IGroupManager;
 use OCP\IUserManager;
@@ -43,6 +46,8 @@ class UserVOAuthTest extends TestCase {
 	}
 
 	private function cleanupTestData(): void {
+		\OC::$server->get(IConfig::class)->deleteAppValue('user_vo', 'login_backoff');
+
 		$qb = $this->connection->getQueryBuilder();
 		$qb->delete('user_vo')
 			->where($qb->expr()->eq('backend', $qb->createNamedParameter('user_vo')))
@@ -111,7 +116,7 @@ class UserVOAuthTest extends TestCase {
 	}
 
 	/** Shared by every backend a test builds, so the "VO down" flag carries over between them. */
-	private ?\OCP\ICache $loginCache = null;
+	private ?LoginBackoffStore $loginCache = null;
 	/** VerifyLogin calls that reached the mocked ApiClient. */
 	private int $verifyLoginCalls = 0;
 
@@ -140,12 +145,20 @@ class UserVOAuthTest extends TestCase {
 		$ref->setValue($auth, $apiClient);
 
 		// In-memory cache: CI may run without any memcache configured.
-		$this->loginCache ??= new \OC\Memcache\ArrayCache('user_vo-login-test');
+		$this->loginCache ??= $this->backoffStore(true);
 		$ref = new \ReflectionProperty(UserVOAuth::class, 'loginCache');
 		$ref->setAccessible(true);
 		$ref->setValue($auth, $this->loginCache);
 
 		return $auth;
+	}
+
+	/** @param bool $memcache false: as on a server without any memcache configured */
+	private function backoffStore(bool $memcache): LoginBackoffStore {
+		$factory = $this->createMock(ICacheFactory::class);
+		$factory->method('isAvailable')->willReturn($memcache);
+		$factory->method('createDistributed')->willReturn(new \OC\Memcache\ArrayCache('user_vo-login-test'));
+		return new LoginBackoffStore($factory, \OC::$server->get(IConfig::class));
 	}
 
 	private function userExistsInDb(string $uid): bool {
@@ -173,8 +186,11 @@ class UserVOAuthTest extends TestCase {
 		return $uid;
 	}
 
-	/** Runs checkPassword() and asserts it throws instead of returning a verdict. */
-	private function assertLoginUndecided(UserVOAuth $auth, string $uid): void {
+	/**
+	 * Runs checkPassword() and asserts it throws instead of returning a verdict.
+	 * @param bool $audited false: another entry within 15 min suppressed this one
+	 */
+	private function assertLoginUndecided(UserVOAuth $auth, string $uid, bool $audited = true): void {
 		try {
 			$auth->checkPassword($uid, 'anypassword');
 			$this->fail('checkPassword() must throw when VereinOnline gives no definitive answer');
@@ -183,7 +199,9 @@ class UserVOAuthTest extends TestCase {
 			$this->assertSame('VereinOnline is currently unavailable, please try again later', $e->getMessage());
 			$this->assertNull($e->getPrevious());
 		}
-		$this->assertContains('login_vo_unavailable', $this->auditEventTypes($uid));
+		if ($audited) {
+			$this->assertContains('login_vo_unavailable', $this->auditEventTypes($uid));
+		}
 	}
 
 	public function testSuccessfulLoginReturnsUidAndStoresUser(): void {
@@ -274,6 +292,8 @@ class UserVOAuthTest extends TestCase {
 		$cases = [
 			'http500' => fn() => throw new VoApiUnavailableException('API request returned HTTP 500'),
 			'errorshape' => fn() => ['error' => 'Access denied'],
+			// Sent, but no answer: VO may e.g. stall requests for a name under attack.
+			'readtimeout' => fn() => throw new VoApiUnavailableException('API request failed: cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes received'),
 		];
 		foreach ($cases as $name => $badAnswer) {
 			$this->loginCache = null;
@@ -303,8 +323,8 @@ class UserVOAuthTest extends TestCase {
 		$auth = $this->authWithMockedApiClient(fn($url) => str_contains($url, 'VerifyLogin') ? ['999'] : null);
 		$suffix = '_' . md5('https://vo.test/org');
 		// VO was unreachable a while ago, and another request is asking it right now.
-		$this->loginCache->set('vo_recovery' . $suffix, 1, 900);
-		$this->loginCache->set('vo_probe' . $suffix, 1, 20);
+		$this->loginCache->set('vo_recovery' . $suffix, '1', 900);
+		$this->loginCache->set('vo_probe' . $suffix, 'other-request', 120);
 
 		try {
 			$auth->checkPassword($uid, 'anypassword');
@@ -320,6 +340,36 @@ class UserVOAuthTest extends TestCase {
 		$this->assertSame(1, $this->verifyLoginCalls);
 		$this->assertNull($this->loginCache->get('vo_recovery' . $suffix));
 		$this->assertNull($this->loginCache->get('vo_probe' . $suffix));
+	}
+
+	public function testProbeReleasesOnlyItsOwnLock(): void {
+		$uid = $this->knownUser('probe_owner');
+		$suffix = '_' . md5('https://vo.test/org');
+		$auth = $this->authWithMockedApiClient(function ($url) use ($suffix) {
+			// This probe outlived its lock, and another request took it.
+			$this->loginCache->set('vo_probe' . $suffix, 'other-request', 120);
+			return str_contains($url, 'VerifyLogin') ? ['999'] : null;
+		});
+		$this->loginCache->set('vo_recovery' . $suffix, '1', 900);
+
+		$this->assertSame($uid, $auth->checkPassword($uid, 'anypassword'));
+		$this->assertSame('other-request', $this->loginCache->get('vo_probe' . $suffix));
+	}
+
+	public function testLimitsApplyWithoutAMemcache(): void {
+		$this->loginCache = $this->backoffStore(false);
+		$known = $this->knownUser('nomemcache_known');
+		$other = $this->knownUser('nomemcache_other');
+
+		$this->assertLoginUndecided($this->authWithMockedApiClient(fn() => null), $known);
+		$this->assertLoginUndecided($this->authWithMockedApiClient(fn() => ['999']), $other, false);
+		$this->assertSame(1, $this->verifyLoginCalls);
+		// Stored in app config, so other requests (other PHP processes) see it too.
+		$this->loginCache = $this->backoffStore(false);
+		$this->assertLoginUndecided($this->authWithMockedApiClient(fn() => ['999']), $known, false);
+		$this->assertSame(1, $this->verifyLoginCalls);
+		$this->assertSame(['account_created', 'login_vo_unavailable'], $this->auditEventTypes($known));
+		$this->assertSame(['account_created'], $this->auditEventTypes($other));
 	}
 
 	public function testUnreachableVoStartsTheRecoveryPhase(): void {

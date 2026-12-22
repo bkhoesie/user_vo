@@ -294,11 +294,14 @@ class ApiClientTest extends TestCase {
         $this->assertEquals(5.0, $options[1]['connect_timeout']);
     }
 
-    /** Only "no answer at all" is VO-wide; a bad answer may depend on the request. */
+    /** Only a request that never reached VO is VO-wide; anything after sending may depend on it. */
     public function testUnreachableIsToldApartFromABadAnswer(): void {
         $cases = [
             'refused' => [new \Exception(self::REFUSED), true],
-            'read timeout' => [new \Exception('cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes received'), true],
+            'DNS pinning' => [new LocalServerException('No DNS record found for vo.example'), true],
+            'read timeout' => [new \Exception('cURL error 28: Operation timed out after 10001 milliseconds with 0 bytes received'), false],
+            'reset' => [new \Exception('cURL error 56: Recv failure: Connection reset by peer'), false],
+            'empty reply' => [new \Exception('cURL error 52: Empty reply from server'), false],
             '500' => [$this->mockResponse(500, ''), false],
             '403' => [$this->mockResponse(403, ''), false],
             'non-array JSON' => [$this->mockResponse(200, 'true'), false],

@@ -205,6 +205,7 @@ The plugin includes a multi-layer testing strategy:
 - `UserSyncService`: Validation logic, input sanitization
 - `UserVOAuth`: `fetchUserDataFromVO()` parsing, `fetchMembersMapForUsers()` fuzzy matching
 - `ApiClient`: token creation, connection-failure handling, `makeRequestWithRetry()` retry rules and time budget, token/payload hidden from stack traces
+- `LoginBackoffStore`: the app config fallback without a memcache (expiry, cleanup, `add()`, owner-checked release, entry cap)
 - `SyncUsersJob`: enable/disable flag logic, sync ordering rules
 - `GroupSyncSweepJob`: no-op-when-nothing-dirty contract, kill switch, batch cap, single-backend-per-run reuse
 - Additional service unit tests as needed
@@ -422,6 +423,7 @@ This is **critical for PHP files** that might contain credentials (config files,
 - `UserProvisioningService`: Pre-provisioning logic (search, create accounts)
 - `GroupManagementService`: Group CRUD operations
 - `ConfigService`: Configuration management with precedence handling
+- `LoginBackoffStore`: Short-lived login limits during VO outages (memcache or app config)
 - `GroupNameHarmonizer`: Group name normalization and special character handling
 
 **Controller Architecture:**
@@ -652,18 +654,23 @@ During an outage:
   `allow_local_remote_servers` off (the default) NC resolves the host itself and reports a failed
   lookup as `LocalServerException` "No DNS record found"; that lookup runs outside the budget. Read
   timeouts and 5xx are not retried, so a wrong password never counts twice toward a VO lockout.
-- VO unreachable (`VoApiUnreachableException`: no HTTP answer at all) sets a 60 s "VO down" flag in
-  the distributed cache; until it expires logins don't ask VO at all (NC keeps re-checking a token
-  on every request until one check succeeds). For the following 15 minutes only one request at a
-  time asks VO (`add()`-based probe lock); the others get the exception at once, so a hanging VO
-  can't use up the PHP workers. The very first burst of an outage is not covered.
-- VO answering unusably (HTTP error, non-JSON, `{"error": ...}`, other shapes) may depend on the
-  request, so it only blocks that one login name for 60 s: crafted input can't block everyone.
-  Login names or passwords that aren't valid UTF-8 are refused without asking VO.
-- `login_vo_unavailable` is audited at most once per 15 minutes. Without a memcache, none of these
-  limits apply. Known trade-off: during an outage known names answer 503 and others 401, so
-  usernames can be told apart; counting the 503s in the brute-force throttle would throttle
-  legitimate clients after every outage.
+- VO unreachable (`VoApiUnreachableException`: the request never reached VO, the same failures
+  that are retried) sets a 60 s "VO down" flag; until it expires logins don't ask VO at all (NC
+  keeps re-checking a token on every request until one check succeeds). For the following 15
+  minutes only one request at a time asks VO (probe lock: `add()` with a random value, released
+  only by its owner); the others get the exception at once, so slow connect timeouts can't use
+  up the PHP workers. The very first burst of an outage is not covered.
+- Anything after the request was sent (read timeout, connection reset, HTTP error, non-JSON,
+  `{"error": ...}`, other shapes) may depend on the request, so it only blocks that one login name
+  for 60 s: crafted input can't block everyone. Cost: if VO accepts connections but hangs, each
+  active name waits up to 10 s once a minute. Login names or passwords that aren't valid UTF-8
+  are refused without asking VO.
+- `login_vo_unavailable` is audited at most once per 15 minutes. These flags live in
+  `LoginBackoffStore`: the distributed memcache, or without one the `login_backoff` app config
+  value (not atomic, per-name entries capped at 100, deleted once all expired). Known trade-off:
+  during an outage known names answer 503 and others 401, so usernames can be told apart;
+  counting the 503s in the brute-force throttle would throttle legitimate clients after every
+  outage.
 
 **GetMember** - Fetch user data:
 ```

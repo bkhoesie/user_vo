@@ -68,8 +68,9 @@ class ApiClient {
      * The retry gets only what is left of RETRY_BUDGET_SECONDS (NC's own DNS
      * lookup for DNS pinning runs outside it).
      *
-     * @throws VoApiUnreachableException When VO could not be reached
-     * @throws VoApiUnavailableException When VO answered, but not usably
+     * @throws VoApiUnreachableException When the request never reached VO
+     * @throws VoApiUnavailableException When it reached VO but got no usable
+     *     answer (also no answer at all: read timeout, connection reset)
      */
     public function makeRequestWithRetry(
         string $url,
@@ -79,7 +80,7 @@ class ApiClient {
         $start = $this->now();
         $result = $this->attempt($url, $data, $token, self::TIMEOUT_SECONDS, self::CONNECT_TIMEOUT_SECONDS);
 
-        if ($result['error'] !== null && $result['retryable']) {
+        if ($result['error'] !== null && $result['neverSent']) {
             $remaining = self::RETRY_BUDGET_SECONDS - ($this->now() - $start) - self::RETRY_PAUSE_MICROSECONDS / 1e6;
             if ($remaining >= self::MIN_RETRY_TIMEOUT_SECONDS) {
                 $this->logger->warning($result['error'] . ' - retrying once', ['app' => 'user_vo', 'url' => $url]);
@@ -95,7 +96,7 @@ class ApiClient {
         if ($result['data'] === null) {
             $error = $result['error'] ?? 'API request failed';
             $this->logger->error($error, ['app' => 'user_vo', 'url' => $url]);
-            if ($result['unreachable']) {
+            if ($result['neverSent']) {
                 throw new VoApiUnreachableException($error);
             }
             throw new VoApiUnavailableException($error);
@@ -104,10 +105,10 @@ class ApiClient {
     }
 
     /**
-     * One POST to VO. 'unreachable': no HTTP answer at all. 'retryable': the
-     * request was never sent.
+     * One POST to VO. 'neverSent': the request certainly never reached VO, so
+     * the failure can't depend on it and a retry can't count twice.
      *
-     * @return array{data: ?array, error: ?string, retryable: bool, unreachable: bool}
+     * @return array{data: ?array, error: ?string, neverSent: bool}
      */
     private function attempt(
         string $url,
@@ -118,7 +119,7 @@ class ApiClient {
     ): array {
         $body = json_encode($data);
         if ($body === false) {
-            return ['data' => null, 'error' => 'Request data could not be encoded as JSON', 'retryable' => false, 'unreachable' => false];
+            return ['data' => null, 'error' => 'Request data could not be encoded as JSON', 'neverSent' => false];
         }
         try {
             $response = $this->clientService->newClient()->post($url, [
@@ -134,26 +135,26 @@ class ApiClient {
                 'http_errors' => false,
             ]);
         } catch (\Exception $e) {
-            return ['data' => null, 'error' => 'API request failed: ' . $e->getMessage(), 'retryable' => self::failedBeforeSending($e), 'unreachable' => true];
+            return ['data' => null, 'error' => 'API request failed: ' . $e->getMessage(), 'neverSent' => self::failedBeforeSending($e)];
         }
 
         $httpCode = $response->getStatusCode();
 
         if ($httpCode === 401 || $httpCode === 403) {
-            return ['data' => null, 'error' => 'Authentication failed (HTTP ' . $httpCode . ')', 'retryable' => false, 'unreachable' => false];
+            return ['data' => null, 'error' => 'Authentication failed (HTTP ' . $httpCode . ')', 'neverSent' => false];
         }
 
         if ($httpCode !== 200) {
-            return ['data' => null, 'error' => 'API request returned HTTP ' . $httpCode, 'retryable' => false, 'unreachable' => false];
+            return ['data' => null, 'error' => 'API request returned HTTP ' . $httpCode, 'neverSent' => false];
         }
 
         $body = $response->getBody();
         $decoded = is_string($body) ? json_decode($body, true) : null;
         if (!is_array($decoded)) {
-            return ['data' => null, 'error' => 'API returned invalid or non-array JSON response', 'retryable' => false, 'unreachable' => false];
+            return ['data' => null, 'error' => 'API returned invalid or non-array JSON response', 'neverSent' => false];
         }
 
-        return ['data' => $decoded, 'error' => null, 'retryable' => false, 'unreachable' => false];
+        return ['data' => $decoded, 'error' => null, 'neverSent' => false];
     }
 
     /**
