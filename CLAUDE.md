@@ -204,7 +204,7 @@ The plugin includes a multi-layer testing strategy:
 - `GroupNameHarmonizer`: Name truncation, Unicode handling, fallbacks
 - `UserSyncService`: Validation logic, input sanitization
 - `UserVOAuth`: `fetchUserDataFromVO()` parsing, `fetchMembersMapForUsers()` fuzzy matching
-- `ApiClient`: token creation, connection-failure handling
+- `ApiClient`: token creation, connection-failure handling, `makeRequestWithRetry()` retry rules and time budget, token/payload hidden from stack traces
 - `SyncUsersJob`: enable/disable flag logic, sync ordering rules
 - `GroupSyncSweepJob`: no-op-when-nothing-dirty contract, kill switch, batch cap, single-backend-per-run reuse
 - Additional service unit tests as needed
@@ -244,6 +244,7 @@ The plugin includes a multi-layer testing strategy:
 - `GroupSyncLedgerService`: dirty/clean sequence ledger mechanics, stale-lease redirty (the fencing-token analogue for the clean-advance)
 - `GroupSyncService`/`UserVOAuth`: the B1 interleaving scenarios (concurrent write during sync, lease-expired-mid-body, throw-before/after-mutation) and the writer-side symmetric-diff dirty-marking
 - `GroupSyncSweepJob`/`ForceInitialGroupSweep`: end-to-end repair of a dirty group through the real lease/sync machinery, upgrade backfill idempotency
+- `LoginBackoffStore`: the `user_vo_login_backoff` table used without a memcache (expiry, cleanup, atomic `add()`, owner-checked release)
 - `AuditLogService`/`AuditLogCleanupJob`: log/query/text-rendering behavior and retention-day cleanup (default + configured + non-positive-falls-back-to-default)
 
 **What gets tested:**
@@ -406,7 +407,7 @@ This is **critical for PHP files** that might contain credentials (config files,
 - Extends `Base.php` which implements Nextcloud's user backend interface
 - Constructor accepts optional arguments for backward compatibility
 - Falls back to `ConfigService` when no arguments provided
-- `checkCanonicalPassword()` performs actual authentication via API
+- `checkCanonicalPassword()` performs actual authentication via API (see "Login outcomes" below)
 - `makeRequest()` handles HTTP communication with VereinOnline API
 - `fetchMembersMapForUsers()` implements fuzzy name matching for auto-populate:
   - Extracts name parts from "Lastname, Firstname" format
@@ -422,6 +423,7 @@ This is **critical for PHP files** that might contain credentials (config files,
 - `UserProvisioningService`: Pre-provisioning logic (search, create accounts)
 - `GroupManagementService`: Group CRUD operations
 - `ConfigService`: Configuration management with precedence handling
+- `LoginBackoffStore`: Short-lived login limits during VO outages (memcache or app config)
 - `GroupNameHarmonizer`: Group name normalization and special character handling
 
 **Controller Architecture:**
@@ -585,7 +587,9 @@ going through support, so anything worth debugging later needs to be queryable t
 access this deployment does have (an admin-UI page here, or direct SQL/`occ`).
 
 **Scope - real state changes and failures, not routine successful no-ops:**
-- Login failures and backend-conflict-blocked logins (not successful logins/revalidations - NC's
+- Login failures (`login_failed`: VO rejected the credentials), logins VO couldn't decide
+  (`login_vo_unavailable`: unreachable, HTTP error or unexpected response, with its shape) and
+  backend-conflict-blocked logins (not successful logins/revalidations - NC's
   periodic credential-token revalidation calls the exact same code path as a real login with no
   way to tell them apart, so "login succeeded" isn't a meaningful discrete event and would mostly
   be revalidation noise)
@@ -630,7 +634,44 @@ Content-Type: application/json
     "result": "id"
 }
 ```
-Response on success: `["user_id"]`
+Response on success: `["user_id"]`. Wrong credentials: `[""]` (same for an unknown user and a
+wrong password, verified against the live API).
+
+**Login outcomes** (`UserVOAuth::checkCanonicalPassword()`): returns the uid on success and `false`
+for `[""]` (or a backend conflict). When VO gives no verdict (unreachable, HTTP error,
+`{"error": ...}`, any other shape), a user of this backend gets `VoLoginUnavailableException`. This
+matters because NC core re-checks the password stored in every app-password token at most every
+5 minutes (`Session::checkTokenCredentials()`) and marks the token invalid for good on `false`; an
+exception leaves it intact (WebDAV answers 503 with a generic message, clients retry). Same
+approach as core `user_ldap`. A fresh browser login for such a user while VO is down shows NC's
+"Internal Server Error" page and isn't throttled. Any other name gets `false` instead: it has no
+tokens to keep, and NC's brute-force throttle must still count e.g. a wrong password for a local
+admin account, which NC also passes to this backend.
+
+During an outage:
+- `ApiClient::makeRequestWithRetry()` retries once, only when the request never reached VO
+  (DNS, connection refused, connect timeout, TLS handshake), within a 15 s total budget. With
+  `allow_local_remote_servers` off (the default) NC resolves the host itself and reports a failed
+  lookup as `LocalServerException` "No DNS record found"; that lookup runs outside the budget. Read
+  timeouts and 5xx are not retried, so a wrong password never counts twice toward a VO lockout.
+- VO unreachable (`VoApiUnreachableException`: the request never reached VO, the same failures
+  that are retried) sets a 60 s "VO down" flag; until it expires logins don't ask VO at all (NC
+  keeps re-checking a token on every request until one check succeeds). For the following 15
+  minutes only one request at a time asks VO (probe lock: `add()` with a random value, released
+  only by its owner); the others get the exception at once, so slow connect timeouts can't use
+  up the PHP workers. The very first burst of an outage is not covered.
+- Anything after the request was sent (read timeout, connection reset, HTTP error, non-JSON,
+  `{"error": ...}`, other shapes) may depend on the request, so it only blocks that login name from
+  that client address for 60 s: crafted input can't block everyone, nor the user's own clients
+  elsewhere. Cost: if VO accepts connections but hangs, each active name and address waits up to
+  10 s once a minute. Login names or passwords that aren't valid UTF-8 are refused without asking
+  VO.
+- `login_vo_unavailable` is audited at most once per 15 minutes. These flags live in
+  `LoginBackoffStore`: the distributed memcache, or without one the `user_vo_login_backoff` table
+  (atomic via its primary key; expired rows are deleted on the next write). Known trade-off:
+  during an outage known names answer 503 and others 401, so usernames can be told apart;
+  counting the 503s in the brute-force throttle would throttle legitimate clients after every
+  outage.
 
 **GetMember** - Fetch user data:
 ```
@@ -669,7 +710,8 @@ Common log messages:
 - `"Using configuration from constructor parameters"` - Using config.php
 - `"UserVO configuration is incomplete"` - Missing API credentials
 - `"API request failed"` - Network/connectivity issues
-- `"User authentication error"` - Invalid credentials
+- `"VereinOnline rejected the credentials"` (info) - Wrong username or password
+- `"Unexpected VerifyLogin response from VereinOnline"` - VO answered, but not with an id or `[""]`
 
 ### Common Issues
 

@@ -333,6 +333,21 @@ class ConfigControllerTest extends NextcloudTestCase {
 		$this->assertStringContainsString('Invalid API credentials', $data['message']);
 	}
 
+	public function testTestConfigurationHandlesANonStringVOError() {
+		// Used to throw a TypeError in stripos(), logged with the API password in the trace.
+		$controller = $this->controllerWithApiResponse(['error' => ['code' => 1, 'text' => 'Zugriff verweigert']]);
+		$this->request->method('getParam')
+			->willReturnCallback(function ($key, $default) {
+				$params = ['api_url' => 'https://vo.example/', 'api_username' => 'u', 'api_password' => 'p'];
+				return $params[$key] ?? $default;
+			});
+
+		$data = $controller->testConfiguration()->getData();
+
+		$this->assertFalse($data['success']);
+		$this->assertStringContainsString('Invalid API credentials', $data['message']);
+	}
+
 	public function testClearConfigurationSucceeds() {
 		// Set some configuration first
 		$this->config->setAppValue('user_vo', 'api_url', 'https://example.com');

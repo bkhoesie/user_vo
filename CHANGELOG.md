@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- App passwords and desktop/mobile client logins no longer stop working after VereinOnline was
+  briefly unreachable; clients get a temporary error and retry instead of needing a new login.
+  While VereinOnline is unreachable it is asked at most once a minute, and one request at a time,
+  also on servers without a memory cache
+- The audit log now tells wrong credentials (`login_failed`) apart from VereinOnline being
+  unavailable or answering unexpectedly (`login_vo_unavailable`, at most one entry per 15 minutes)
+
+### Security
+- On PHP 8.2 and newer, the VereinOnline API token and password no longer end up in
+  `nextcloud.log` stack traces
+
 ## [0.5.0] - 2026-08-30
 
 ### Added
