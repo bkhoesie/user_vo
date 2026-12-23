@@ -30,8 +30,9 @@ class UserVOAuth extends Base {
     /** Longer-lived fallback used only when a live fetch fails outright. */
     private const GROUP_CACHE_STALE_TTL_SECONDS = 3600;
     /**
-     * After VO was unreachable, logins skip VO for this long; after VO answered
-     * unusably for one user, that user's logins do. NC re-checks a token on every
+     * After VO was unreachable, logins skip VO for this long; after a request
+     * for one login name failed once sent, that name's logins from the same
+     * client address do. NC re-checks a token on every
      * request until a check succeeds, so without this each client request would
      * ask VO again (and, during an outage, wait out the retry budget).
      */
@@ -57,6 +58,7 @@ class UserVOAuth extends Base {
     /** @var array|null Request-scoped memo for fetchAllGroups() - see that method. */
     private ?array $liveGroupsFetchMemo = null;
     private ?LoginBackoffStore $loginCache = null;
+    private ?\OCP\IRequest $request = null;
 
     public function __construct($apiUrl = null, $username = null, #[\SensitiveParameter] $password = null, IConfig $config = null) {
         parent::__construct('user_vo');
@@ -142,12 +144,14 @@ class UserVOAuth extends Base {
         $downKey = $this->loginCacheKey('vo_down');
         $recoveryKey = $this->loginCacheKey('vo_recovery');
         $probeKey = $this->loginCacheKey('vo_probe');
-        $userKey = $this->loginCacheKey('vo_undecided_' . md5((string)$uid));
+        // Per address too: a request that makes VO fail must not block the
+        // user's own clients, which send the right password from elsewhere.
+        $userKey = $this->loginCacheKey('vo_undecided_' . md5((string)$uid . "\0" . $this->clientAddress()));
         if ($cache->get($downKey) !== null) {
             return $this->loginUndecided((string)$uid, 'VereinOnline unreachable within the last ' . self::VO_DOWN_TTL_SECONDS . ' s, not asked again yet');
         }
         if ($cache->get($userKey) !== null) {
-            return $this->loginUndecided((string)$uid, 'VereinOnline gave no verdict for this user within the last ' . self::VO_DOWN_TTL_SECONDS . ' s, not asked again yet');
+            return $this->loginUndecided((string)$uid, 'VereinOnline gave no verdict for this login name and address within the last ' . self::VO_DOWN_TTL_SECONDS . ' s, not asked again yet');
         }
         // Each probe may wait out the retry budget; one at a time keeps PHP workers free.
         $probing = $cache->get($recoveryKey) !== null;
@@ -175,8 +179,8 @@ class UserVOAuth extends Base {
             $cache->set($recoveryKey, '1', self::VO_RECOVERY_SECONDS);
             return $this->loginUndecided((string)$uid, 'VereinOnline request failed: ' . $e->getMessage());
         } catch (VoApiUnavailableException $e) {
-            // The request reached VO, so this may depend on it: back off for this name only.
-            $cache->set($userKey, '1', self::VO_DOWN_TTL_SECONDS, true);
+            // The request reached VO, so this may depend on it: back off for this name and address only.
+            $cache->set($userKey, '1', self::VO_DOWN_TTL_SECONDS);
             return $this->loginUndecided((string)$uid, 'VereinOnline request failed: ' . $e->getMessage());
         } finally {
             if ($probing) {
@@ -235,7 +239,7 @@ class UserVOAuth extends Base {
         // is a VO-side problem, not a verdict on the password.
         $shape = json_encode(self::describeUnexpectedShape($response));
         logger('user_vo')->error('Unexpected VerifyLogin response from VereinOnline: ' . $shape, ['uid' => $uid]);
-        $cache->set($userKey, '1', self::VO_DOWN_TTL_SECONDS, true);
+        $cache->set($userKey, '1', self::VO_DOWN_TTL_SECONDS);
         return $this->loginUndecided((string)$uid, 'Unexpected VerifyLogin response from VereinOnline: ' . $shape);
     }
 
@@ -269,6 +273,11 @@ class UserVOAuth extends Base {
 
     private function loginCache(): LoginBackoffStore {
         return $this->loginCache ??= \OC::$server->get(LoginBackoffStore::class);
+    }
+
+    private function clientAddress(): string {
+        $this->request ??= \OC::$server->get(\OCP\IRequest::class);
+        return $this->request->getRemoteAddress();
     }
 
 

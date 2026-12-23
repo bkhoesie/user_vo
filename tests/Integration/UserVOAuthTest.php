@@ -8,9 +8,9 @@ use OCA\UserVO\Service\Exception\VoLoginUnavailableException;
 use OCA\UserVO\Service\LoginBackoffStore;
 use OCA\UserVO\UserVOAuth;
 use OCP\ICacheFactory;
-use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\IGroupManager;
+use OCP\IRequest;
 use OCP\IUserManager;
 use Test\TestCase;
 
@@ -46,7 +46,7 @@ class UserVOAuthTest extends TestCase {
 	}
 
 	private function cleanupTestData(): void {
-		\OC::$server->get(IConfig::class)->deleteAppValue('user_vo', 'login_backoff');
+		$this->connection->getQueryBuilder()->delete('user_vo_login_backoff')->executeStatement();
 
 		$qb = $this->connection->getQueryBuilder();
 		$qb->delete('user_vo')
@@ -117,6 +117,8 @@ class UserVOAuthTest extends TestCase {
 
 	/** Shared by every backend a test builds, so the "VO down" flag carries over between them. */
 	private ?LoginBackoffStore $loginCache = null;
+	/** Remote address of the requests the next backend built sees. */
+	private string $clientAddress = '192.0.2.1';
 	/** VerifyLogin calls that reached the mocked ApiClient. */
 	private int $verifyLoginCalls = 0;
 
@@ -150,6 +152,12 @@ class UserVOAuthTest extends TestCase {
 		$ref->setAccessible(true);
 		$ref->setValue($auth, $this->loginCache);
 
+		$request = $this->createMock(IRequest::class);
+		$request->method('getRemoteAddress')->willReturn($this->clientAddress);
+		$ref = new \ReflectionProperty(UserVOAuth::class, 'request');
+		$ref->setAccessible(true);
+		$ref->setValue($auth, $request);
+
 		return $auth;
 	}
 
@@ -158,7 +166,7 @@ class UserVOAuthTest extends TestCase {
 		$factory = $this->createMock(ICacheFactory::class);
 		$factory->method('isAvailable')->willReturn($memcache);
 		$factory->method('createDistributed')->willReturn(new \OC\Memcache\ArrayCache('user_vo-login-test'));
-		return new LoginBackoffStore($factory, \OC::$server->get(IConfig::class));
+		return new LoginBackoffStore($factory, $this->connection);
 	}
 
 	private function userExistsInDb(string $uid): bool {
@@ -318,6 +326,18 @@ class UserVOAuthTest extends TestCase {
 		}
 	}
 
+	public function testBadAnswerDoesNotBlockTheSameNameFromAnotherAddress(): void {
+		// Someone else making VO fail for this name must not lock out the user's own clients.
+		$uid = $this->knownUser('backoff_address');
+		$this->clientAddress = '198.51.100.7';
+		$this->assertLoginUndecided($this->authWithMockedApiClient(fn() => ['error' => 'Access denied']), $uid);
+
+		$this->clientAddress = '192.0.2.1';
+		$auth = $this->authWithMockedApiClient(fn($url) => str_contains($url, 'VerifyLogin') ? ['999'] : null);
+		$this->assertSame($uid, $auth->checkPassword($uid, 'anypassword'));
+		$this->assertSame(2, $this->verifyLoginCalls);
+	}
+
 	public function testOnlyOneRequestAtATimeAsksVoAfterAnOutage(): void {
 		$uid = $this->knownUser('probe');
 		$auth = $this->authWithMockedApiClient(fn($url) => str_contains($url, 'VerifyLogin') ? ['999'] : null);
@@ -364,7 +384,7 @@ class UserVOAuthTest extends TestCase {
 		$this->assertLoginUndecided($this->authWithMockedApiClient(fn() => null), $known);
 		$this->assertLoginUndecided($this->authWithMockedApiClient(fn() => ['999']), $other, false);
 		$this->assertSame(1, $this->verifyLoginCalls);
-		// Stored in app config, so other requests (other PHP processes) see it too.
+		// Stored in the database, so other requests (other PHP processes) see it too.
 		$this->loginCache = $this->backoffStore(false);
 		$this->assertLoginUndecided($this->authWithMockedApiClient(fn() => ['999']), $known, false);
 		$this->assertSame(1, $this->verifyLoginCalls);

@@ -205,7 +205,6 @@ The plugin includes a multi-layer testing strategy:
 - `UserSyncService`: Validation logic, input sanitization
 - `UserVOAuth`: `fetchUserDataFromVO()` parsing, `fetchMembersMapForUsers()` fuzzy matching
 - `ApiClient`: token creation, connection-failure handling, `makeRequestWithRetry()` retry rules and time budget, token/payload hidden from stack traces
-- `LoginBackoffStore`: the app config fallback without a memcache (expiry, cleanup, `add()`, owner-checked release, entry cap)
 - `SyncUsersJob`: enable/disable flag logic, sync ordering rules
 - `GroupSyncSweepJob`: no-op-when-nothing-dirty contract, kill switch, batch cap, single-backend-per-run reuse
 - Additional service unit tests as needed
@@ -245,6 +244,7 @@ The plugin includes a multi-layer testing strategy:
 - `GroupSyncLedgerService`: dirty/clean sequence ledger mechanics, stale-lease redirty (the fencing-token analogue for the clean-advance)
 - `GroupSyncService`/`UserVOAuth`: the B1 interleaving scenarios (concurrent write during sync, lease-expired-mid-body, throw-before/after-mutation) and the writer-side symmetric-diff dirty-marking
 - `GroupSyncSweepJob`/`ForceInitialGroupSweep`: end-to-end repair of a dirty group through the real lease/sync machinery, upgrade backfill idempotency
+- `LoginBackoffStore`: the `user_vo_login_backoff` table used without a memcache (expiry, cleanup, atomic `add()`, owner-checked release)
 - `AuditLogService`/`AuditLogCleanupJob`: log/query/text-rendering behavior and retention-day cleanup (default + configured + non-positive-falls-back-to-default)
 
 **What gets tested:**
@@ -661,13 +661,14 @@ During an outage:
   only by its owner); the others get the exception at once, so slow connect timeouts can't use
   up the PHP workers. The very first burst of an outage is not covered.
 - Anything after the request was sent (read timeout, connection reset, HTTP error, non-JSON,
-  `{"error": ...}`, other shapes) may depend on the request, so it only blocks that one login name
-  for 60 s: crafted input can't block everyone. Cost: if VO accepts connections but hangs, each
-  active name waits up to 10 s once a minute. Login names or passwords that aren't valid UTF-8
-  are refused without asking VO.
+  `{"error": ...}`, other shapes) may depend on the request, so it only blocks that login name from
+  that client address for 60 s: crafted input can't block everyone, nor the user's own clients
+  elsewhere. Cost: if VO accepts connections but hangs, each active name and address waits up to
+  10 s once a minute. Login names or passwords that aren't valid UTF-8 are refused without asking
+  VO.
 - `login_vo_unavailable` is audited at most once per 15 minutes. These flags live in
-  `LoginBackoffStore`: the distributed memcache, or without one the `login_backoff` app config
-  value (not atomic, per-name entries capped at 100, deleted once all expired). Known trade-off:
+  `LoginBackoffStore`: the distributed memcache, or without one the `user_vo_login_backoff` table
+  (atomic via its primary key; expired rows are deleted on the next write). Known trade-off:
   during an outage known names answer 503 and others 401, so usernames can be told apart;
   counting the 503s in the brute-force throttle would throttle legitimate clients after every
   outage.
