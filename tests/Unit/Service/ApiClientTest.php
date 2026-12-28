@@ -214,6 +214,7 @@ class ApiClientTest extends TestCase {
             'DNS' => 'cURL error 6: Could not resolve host: vo.example (see https://curl.se/libcurl/c/libcurl-errors.html)',
             'refused' => self::REFUSED,
             'connect timeout' => self::CONNECT_TIMEOUT,
+            'connect timeout, curl 8.7' => 'cURL error 28: Failed to connect to vo.example port 443 after 5004 ms: Timeout was reached (see https://curl.se/libcurl/c/libcurl-errors.html)',
             'resolve timeout' => 'cURL error 28: Resolving timed out after 5000 milliseconds (see https://curl.se/libcurl/c/libcurl-errors.html)',
             'TLS handshake' => 'cURL error 35: OpenSSL SSL_connect: Connection reset by peer (see https://curl.se/libcurl/c/libcurl-errors.html)',
             // NC's own lookup with allow_local_remote_servers off (the default)
@@ -314,6 +315,41 @@ class ApiClientTest extends TestCase {
                 $this->fail("$name: expected VoApiUnavailableException");
             } catch (VoApiUnavailableException $e) {
                 $this->assertSame($unreachable, $e instanceof VoApiUnreachableException, $name);
+            }
+        }
+    }
+
+    /** Guzzle's exceptions carry cURL's timings, which decide regardless of the message. */
+    public function testCurlTimingsDecideWhetherTheRequestWasSent(): void {
+        $cases = [
+            'connect timeout, other wording' => [28, 0.0, 'Failed to connect to vo.example port 443 after 2004 ms: Timeout was reached', true],
+            'timeout, unknown wording' => [28, 0.0, 'Some future wording', true],
+            'refused' => [7, 0, 'Failed to connect', true],
+            'TLS handshake' => [35, 0.0, 'SSL_connect failed', true],
+            'read timeout' => [28, 0.00026, 'Operation timed out after 10001 milliseconds with 0 bytes received', false],
+            'timeout after sending, misleading wording' => [28, 0.1, 'Connection timed out after 10001 milliseconds', false],
+            'empty reply' => [52, 0.1, 'Empty reply from server', false],
+        ];
+        foreach ($cases as $name => [$errno, $pretransfer, $text, $neverSent]) {
+            $failure = new class("cURL error $errno: $text", ['errno' => $errno, 'pretransfer_time' => $pretransfer]) extends \Exception {
+                private array $context;
+                public function __construct(string $message, array $context) {
+                    parent::__construct($message);
+                    $this->context = $context;
+                }
+                public function getHandlerContext(): array {
+                    return $this->context;
+                }
+            };
+            $this->client = $this->createMock(IClient::class);
+            $this->pauses = 0;
+            $this->postSequence([$failure, $failure]);
+            try {
+                $this->retryingClient()->makeRequestWithRetry('https://vo.example/', [], 'A/t/t');
+                $this->fail("$name: expected VoApiUnavailableException");
+            } catch (VoApiUnavailableException $e) {
+                $this->assertSame($neverSent, $e instanceof VoApiUnreachableException, $name);
+                $this->assertSame($neverSent ? 1 : 0, $this->pauses, $name);
             }
         }
     }

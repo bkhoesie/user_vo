@@ -655,7 +655,8 @@ During an outage:
   lookup as `LocalServerException` "No DNS record found"; that lookup runs outside the budget. Read
   timeouts and 5xx are not retried, so a wrong password never counts twice toward a VO lockout.
 - VO unreachable (`VoApiUnreachableException`: the request never reached VO, the same failures
-  that are retried) sets a 60 s "VO down" flag; until it expires logins don't ask VO at all (NC
+  that are retried; decided from cURL's `pretransfer_time`, since its messages differ between
+  versions) sets a 60 s "VO down" flag; until it expires logins don't ask VO at all (NC
   keeps re-checking a token on every request until one check succeeds). For the following 15
   minutes only one request at a time asks VO (probe lock: `add()` with a random value, released
   only by its owner); the others get the exception at once, so slow connect timeouts can't use
@@ -663,9 +664,10 @@ During an outage:
 - Anything after the request was sent (read timeout, connection reset, HTTP error, non-JSON,
   `{"error": ...}`, other shapes) may depend on the request, so it only blocks that login name from
   that client address for 60 s: crafted input can't block everyone, nor the user's own clients
-  elsewhere. Cost: if VO accepts connections but hangs, each active name and address waits up to
-  10 s once a minute. Login names or passwords that aren't valid UTF-8 are refused without asking
-  VO.
+  elsewhere. Then, as above, one request at a time asks VO for that name and address, for 15 minutes
+  or until VO gives a verdict. Cost: if VO accepts connections but hangs, each active name and
+  address keeps one PHP worker waiting up to 10 s once a minute (more in its first burst). Login
+  names or passwords that aren't valid UTF-8 are refused without asking VO.
 - `login_vo_unavailable` is audited at most once per 15 minutes. These flags live in
   `LoginBackoffStore`: the distributed memcache, or without one the `user_vo_login_backoff` table
   (atomic via its primary key; expired rows are deleted on the next write). Known trade-off:

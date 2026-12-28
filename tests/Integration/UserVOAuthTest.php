@@ -362,6 +362,59 @@ class UserVOAuthTest extends TestCase {
 		$this->assertNull($this->loginCache->get('vo_probe' . $suffix));
 	}
 
+	private function clientKey(string $name, string $uid): string {
+		return $name . '_' . md5($uid . "\0" . $this->clientAddress) . '_' . md5('https://vo.test/org');
+	}
+
+	public function testOnlyOneRequestAtATimeAsksVoPerNameAndAddressAfterABadAnswer(): void {
+		foreach ([true, false] as $memcache) {
+			$this->loginCache = $this->backoffStore($memcache);
+			$this->verifyLoginCalls = 0;
+			$uid = $this->knownUser('clientprobe_' . (int)$memcache);
+			$other = $this->knownUser('clientprobe_other_' . (int)$memcache);
+			$recovery = $this->clientKey('vo_undecided_recovery', $uid);
+			$probe = $this->clientKey('vo_undecided_probe', $uid);
+
+			$bad = $this->authWithMockedApiClient(fn() => ['error' => 'Access denied']);
+			$this->assertLoginUndecided($bad, $uid, false);
+			$this->assertNotNull($this->loginCache->get($recovery));
+
+			// The 60 s are over, and another request of this client is asking VO.
+			$this->loginCache->remove($this->clientKey('vo_undecided', $uid));
+			$this->loginCache->set($probe, 'other-request', 120);
+			$auth = $this->authWithMockedApiClient(fn($url) => str_contains($url, 'VerifyLogin') ? ['999'] : null);
+			$this->assertLoginUndecided($auth, $uid, false);
+			$this->assertSame(1, $this->verifyLoginCalls);
+			$this->assertSame('other-request', $this->loginCache->get($probe));
+			$this->assertSame($other, $auth->checkPassword($other, 'anypassword'));
+
+			// Its probe is done: still no verdict keeps the phase, a verdict ends it.
+			$this->loginCache->remove($probe);
+			$this->assertLoginUndecided($bad, $uid, false);
+			$this->assertNotNull($this->loginCache->get($recovery));
+			$this->assertNull($this->loginCache->get($probe));
+			$this->loginCache->remove($this->clientKey('vo_undecided', $uid));
+			$this->assertSame($uid, $auth->checkPassword($uid, 'anypassword'));
+			$this->assertNull($this->loginCache->get($recovery));
+			$this->assertNull($this->loginCache->get($probe));
+			$this->assertSame(4, $this->verifyLoginCalls);
+		}
+	}
+
+	public function testClientProbeIsReleasedWhenTheGlobalProbeIsTaken(): void {
+		$uid = $this->knownUser('clientprobe_global');
+		$auth = $this->authWithMockedApiClient(fn() => ['999']);
+		$suffix = '_' . md5('https://vo.test/org');
+		$this->loginCache->set($this->clientKey('vo_undecided_recovery', $uid), '1', 900);
+		$this->loginCache->set('vo_recovery' . $suffix, '1', 900);
+		$this->loginCache->set('vo_probe' . $suffix, 'other-request', 120);
+
+		$this->assertLoginUndecided($auth, $uid);
+		$this->assertSame(0, $this->verifyLoginCalls);
+		$this->assertNull($this->loginCache->get($this->clientKey('vo_undecided_probe', $uid)));
+		$this->assertSame('other-request', $this->loginCache->get('vo_probe' . $suffix));
+	}
+
 	public function testProbeReleasesOnlyItsOwnLock(): void {
 		$uid = $this->knownUser('probe_owner');
 		$suffix = '_' . md5('https://vo.test/org');

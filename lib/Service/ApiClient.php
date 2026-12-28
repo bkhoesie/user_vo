@@ -158,18 +158,25 @@ class ApiClient {
     }
 
     /**
-     * Guzzle reports cURL failures as "cURL error <errno>: <curl text>". Only
-     * these happen before any request byte is sent: 6 (DNS), 7 (connect),
-     * 35 (TLS handshake), and 28 while still resolving or connecting. With
-     * allow_local_remote_servers off (the default), NC resolves the host
+     * cURL errors that can happen before any request byte is sent: 6 (DNS),
+     * 7 (connect), 35 (TLS handshake), 28 (timeout; also while waiting for the
+     * answer). cURL's pretransfer_time is 0 until it is ready to send. The
+     * message is only a fallback: its wording differs between cURL versions.
+     * With allow_local_remote_servers off (the default), NC resolves the host
      * itself and reports a failed lookup as a LocalServerException.
      */
     private static function failedBeforeSending(\Exception $e): bool {
         if ($e instanceof LocalServerException) {
             return str_starts_with($e->getMessage(), 'No DNS record found for ');
         }
+        // Guzzle's ConnectException and RequestException
+        $context = method_exists($e, 'getHandlerContext') ? $e->getHandlerContext() : null;
+        if (is_array($context) && isset($context['errno'], $context['pretransfer_time'])) {
+            return in_array((int)$context['errno'], [6, 7, 28, 35], true)
+                && (float)$context['pretransfer_time'] <= 0.0;
+        }
         return preg_match(
-            '/^cURL error (?:6|7|35): |^cURL error 28: (?:Connection|Resolving) timed out/',
+            '/^cURL error (?:6|7|35): |^cURL error 28: (?:Connection timed out|Connection timeout|Resolving timed out|Failed to connect|Failed to resolve|SSL connection timeout)/',
             $e->getMessage()
         ) === 1;
     }
