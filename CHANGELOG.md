@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A wrong password is sent to VereinOnline, and logged, only once per login attempt
 
 ### Security
-- On PHP 8.2 and newer, the VereinOnline API token and password no longer end up in
+- On PHP 8.2 and newer, a failed VereinOnline request no longer writes the API token or password to
   `nextcloud.log` stack traces
 - A failed user or group sync during login no longer writes part of the member's password to
   `nextcloud.log`
