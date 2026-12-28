@@ -626,12 +626,15 @@ and dated the day that just ended; its periods count back from midnight. If cron
   counts, so a new period or category only has data from the day it is added.
 - **Renaming a metric** (`UsageStatsService::metricNames()`) drops its history from the CSV; add new
   names instead.
-- **Accepted limits:** members first active between midnight and the snapshot (normally minutes, at
-  most 2 hours) count for the day before, because a token only has its latest activity; browser and system counts over 7 and 30 days are too low, because core
-  deletes browser sessions on logout or after `session_lifetime`/`remember_login_cookie_lifetime`;
-  hand-made or renamed app passwords count as "other"; iPads in desktop mode count as macOS;
-  background syncing counts as activity; Talk on phones doesn't name the system, so a
-  phone not called iPhone or iPad counts as Android.
+- **Accepted limits:**
+  - Browser and system counts are too low for every period: core deletes browser sessions on logout
+    or after `session_lifetime`/`remember_login_cookie_lifetime`. The overall active counts can be
+    slightly low too, since `lastLogin` is the date of the login, not of the session's last use.
+  - Members first active between midnight and the snapshot (normally minutes, at most 2 hours) count
+    for the day before, because a token only has its latest activity.
+  - Hand-made or renamed app passwords count as "other", iPads in desktop mode as macOS, and
+    background syncing as activity.
+  - Talk on phones doesn't name the system, so a phone not called iPhone or iPad counts as Android.
 
 ## API Integration
 

@@ -445,7 +445,7 @@ style('user_vo', 'admin');
 
         <div class="vo-notice">
             <span class="icon icon-info"></span>
-            <?php p($l->t('How many VereinOnline members use Nextcloud, and with which apps. An app syncing in the background counts as active. Nextcloud forgets browser sessions on logout or after 1 to 15 days without use, so browser and system numbers over 7 and 30 days are too low.')); ?>
+            <?php p($l->t('How many VereinOnline members use Nextcloud, and with which apps. An app syncing in the background counts as active. Nextcloud forgets browser sessions on logout or after 1 to 15 days without use, so the real browser and system numbers are higher, mostly over 7 and 30 days. The total can be slightly too low for the same reason.')); ?>
         </div>
 
         <p>

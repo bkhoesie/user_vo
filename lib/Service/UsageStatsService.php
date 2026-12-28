@@ -18,8 +18,9 @@ use OCP\IDBConnection;
  *
  * Every snapshot stores all periods, since members active in 30 days can't be
  * worked out from daily totals. Nextcloud deletes browser sessions on logout
- * or after 1-15 idle days, so browser counts over 7 and 30 days are too low;
- * the last login keeps the overall active counts right.
+ * or after 1-15 idle days, so browser and system counts are minimums. The last
+ * login makes up for most of that in the overall active counts, but it is the
+ * login's date, not the date the session was last used.
  */
 class UsageStatsService {
     private const PERIOD_DAYS = [1, 7, 30];
