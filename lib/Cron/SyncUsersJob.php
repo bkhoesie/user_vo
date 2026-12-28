@@ -122,7 +122,7 @@ class SyncUsersJob extends TimedJob {
             } catch (\Exception $e) {
                 $error = 'User sync failed: ' . $e->getMessage();
                 $errors[] = $error;
-                logger('user_vo')->error($error, ['trace' => $e->getTraceAsString()]);
+                logger('user_vo')->error($error, ['exception' => $e]);
 
                 // Don't proceed to group sync if user sync failed
                 $groupSyncEnabled = false;
@@ -163,7 +163,7 @@ class SyncUsersJob extends TimedJob {
             } catch (\Exception $e) {
                 $error = 'Group sync failed: ' . $e->getMessage();
                 $errors[] = $error;
-                logger('user_vo')->error($error, ['trace' => $e->getTraceAsString()]);
+                logger('user_vo')->error($error, ['exception' => $e]);
             }
         }
 

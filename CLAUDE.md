@@ -423,7 +423,7 @@ This is **critical for PHP files** that might contain credentials (config files,
 - `UserProvisioningService`: Pre-provisioning logic (search, create accounts)
 - `GroupManagementService`: Group CRUD operations
 - `ConfigService`: Configuration management with precedence handling
-- `LoginBackoffStore`: Short-lived login limits during VO outages (memcache or app config)
+- `LoginBackoffStore`: Short-lived login limits during VO outages (memcache or database table)
 - `GroupNameHarmonizer`: Group name normalization and special character handling
 
 **Controller Architecture:**
@@ -670,7 +670,10 @@ During an outage:
   names or passwords that aren't valid UTF-8 are refused without asking VO.
 - `login_vo_unavailable` is audited at most once per 15 minutes. These flags live in
   `LoginBackoffStore`: the distributed memcache, or without one the `user_vo_login_backoff` table
-  (atomic via its primary key; expired rows are deleted on the next write). Known trade-off:
+  (atomic via its primary key; expired rows are deleted on the next write). If the store fails,
+  logins go on as if no flag were set.
+- `VoLoginUnavailableException` is a `HintException`: a browser session due for its re-check gets
+  NC's 503 page, on every page (public links and login included) until VO answers. Known trade-off:
   during an outage known names answer 503 and others 401, so usernames can be told apart;
   counting the 503s in the brute-force throttle would throttle legitimate clients after every
   outage.

@@ -166,7 +166,7 @@ class UserVOAuthTest extends TestCase {
 		$factory = $this->createMock(ICacheFactory::class);
 		$factory->method('isAvailable')->willReturn($memcache);
 		$factory->method('createDistributed')->willReturn(new \OC\Memcache\ArrayCache('user_vo-login-test'));
-		return new LoginBackoffStore($factory, $this->connection);
+		return new LoginBackoffStore($factory, $this->connection, \OC::$server->get(\Psr\Log\LoggerInterface::class));
 	}
 
 	private function userExistsInDb(string $uid): bool {
@@ -563,6 +563,15 @@ class UserVOAuthTest extends TestCase {
 
 		$this->assertFalse($result, 'Login must be refused despite valid VO credentials');
 		$this->assertFalse($this->userExistsInDb($uid), 'Must not create a user_vo row for a uid this app does not own');
+	}
+
+	/** Wrong guesses of the local password must keep counting in NC's brute-force throttle. */
+	public function testNoVerdictReturnsFalseWhenUidBelongsToADifferentBackend(): void {
+		$this->userManager->createUser(self::UID_PREFIX . 'undecidedconflict', 'irrelevant-password-123!');
+		$uid = $this->knownUser('undecidedconflict');
+
+		$this->assertFalse($this->authWithMockedApiClient(fn() => null)->checkPassword($uid, 'anypassword'));
+		$this->assertContains('login_vo_unavailable', $this->auditEventTypes($uid));
 	}
 
 	// --- syncUserData() / updateVOMetadata() failure propagation ---

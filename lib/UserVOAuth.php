@@ -283,13 +283,13 @@ class UserVOAuth extends Base {
      * VO gave no verdict. For a user of this backend, throw: false would make
      * NC invalidate their app passwords. For any other name return false, so
      * NC's brute-force throttle still counts the attempt (a wrong password for
-     * a local account also ends up here).
+     * a local account also ends up here, even if this app has a row for it).
      *
      * @return false
      * @throws VoLoginUnavailableException
      */
     private function loginUndecided(string $uid, string $reason): bool {
-        $known = $this->userExists($uid);
+        $known = $this->userExists($uid) && !$this->hasBackendConflict($uid);
         $auditKey = $this->loginCacheKey('vo_down_audited');
         if ($this->loginCache()->add($auditKey, '1', self::VO_DOWN_AUDIT_INTERVAL_SECONDS)) {
             $this->auditLogService->log('login_vo_unavailable', $uid, null, $reason
@@ -815,7 +815,8 @@ class UserVOAuth extends Base {
                 'uid' => $uid,
                 'error' => $e->getMessage(),
                 'type' => get_class($e),
-                'trace' => $e->getTraceAsString()
+                // Not getTraceAsString(): only NC's own formatting hides passwords.
+                'exception' => $e
             ]);
             return ['success' => false, 'photo_error' => null];
         }
@@ -1262,7 +1263,7 @@ class UserVOAuth extends Base {
             logger('user_vo')->error("Failed to sync groups during login", [
                 'uid' => $uid,
                 'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString()
+                'exception' => $e
             ]);
         }
     }

@@ -4,6 +4,8 @@ namespace OCA\UserVO\Tests\Integration\Service;
 use OCA\UserVO\Service\LoginBackoffStore;
 use OCP\ICacheFactory;
 use OCP\IDBConnection;
+use OCP\IMemcache;
+use Psr\Log\LoggerInterface;
 use Test\TestCase;
 
 /**
@@ -36,7 +38,7 @@ class LoginBackoffStoreTest extends TestCase {
 		return new class($factory, $this->connection, $test) extends LoginBackoffStore {
 			private LoginBackoffStoreTest $test;
 			public function __construct(ICacheFactory $factory, IDBConnection $db, LoginBackoffStoreTest $test) {
-				parent::__construct($factory, $db);
+				parent::__construct($factory, $db, \OC::$server->get(LoggerInterface::class));
 				$this->test = $test;
 			}
 			protected function now(): int {
@@ -96,6 +98,32 @@ class LoginBackoffStoreTest extends TestCase {
 		$this->now += 60;
 		$this->store()->set('down', '1', 60);
 		$this->assertSame(1, $this->rowCount());
+	}
+
+	public function testDatabaseErrorsCountAsNoFlag(): void {
+		$db = $this->createMock(IDBConnection::class);
+		$db->method('getQueryBuilder')->willThrowException(new \Exception('table missing'));
+		$logger = $this->createMock(LoggerInterface::class);
+		$logger->expects($this->exactly(5))->method('error');
+		$factory = $this->createMock(ICacheFactory::class);
+		$factory->method('isAvailable')->willReturn(false);
+		$store = new LoginBackoffStore($factory, $db, $logger);
+
+		$store->set('down', '1', 60);
+		$this->assertNull($store->get('down'));
+		$this->assertTrue($store->add('probe', 'a', 120), 'a login must not wait for a lock nobody holds');
+		$store->removeIfEquals('probe', 'a');
+		$store->remove('down');
+	}
+
+	public function testMemcachedFailureCountsAsNoFlag(): void {
+		$cache = $this->createMock(IMemcache::class);
+		$cache->method('get')->willReturn(false);
+		$factory = $this->createMock(ICacheFactory::class);
+		$factory->method('isAvailable')->willReturn(true);
+		$factory->method('createDistributed')->willReturn($cache);
+		$store = new LoginBackoffStore($factory, $this->connection, $this->createMock(LoggerInterface::class));
+		$this->assertNull($store->get('down'));
 	}
 
 	public function testMemcacheIsUsedWhenAvailable(): void {
