@@ -82,7 +82,7 @@ class ConfigService {
      * @param string $password The password to mask
      * @return string Masked password (asterisks matching length)
      */
-    private function maskPassword(string $password): string {
+    private function maskPassword(#[\SensitiveParameter] string $password): string {
         return str_repeat('*', strlen($password));
     }
 
@@ -223,7 +223,7 @@ class ConfigService {
      * @param string $apiPassword (optional, won't overwrite if empty)
      * @return bool Success
      */
-    public function saveConfiguration(string $apiUrl, string $apiUsername, string $apiPassword = ''): bool {
+    public function saveConfiguration(string $apiUrl, string $apiUsername, #[\SensitiveParameter] string $apiPassword = ''): bool {
         $this->config->setAppValue('user_vo', 'api_url', $apiUrl);
         $this->config->setAppValue('user_vo', 'api_username', $apiUsername);
 

@@ -87,7 +87,7 @@ abstract class Base extends \OC\User\Backend {
 	 * Handle login: First check if exact capitalization exists (exposed or canonical),
 	 * otherwise map to canonical user. For new users, create as lowercase.
 	 */
-	public function checkPassword($uid, $password) {
+	public function checkPassword($uid, #[\SensitiveParameter] $password) {
 		// Step 1: Check if this exact capitalization exists in user_vo
 		if ($this->userExists($uid)) {
 			// User with this exact capitalization is exposed/canonical - login directly
@@ -133,7 +133,7 @@ abstract class Base extends \OC\User\Backend {
 	/**
 	 * Canonical password check (to be implemented in subclass).
 	 */
-	abstract protected function checkCanonicalPassword($uid, $password);
+	abstract protected function checkCanonicalPassword($uid, #[\SensitiveParameter] $password);
 
 	/**
 	 * Get display name of the user, strip !duplicate marker from returned uid.

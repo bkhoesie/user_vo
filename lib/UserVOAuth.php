@@ -18,13 +18,37 @@ use OCA\UserVO\Service\ApiClient;
 use OCA\UserVO\Service\AuditLogService;
 use OCA\UserVO\Service\ConfigService;
 use OCA\UserVO\Service\GroupSyncLedgerService;
+use OCA\UserVO\Service\LoginBackoffStore;
+use OCA\UserVO\Service\Exception\VoApiUnavailableException;
+use OCA\UserVO\Service\Exception\VoApiUnreachableException;
 use OCA\UserVO\Service\Exception\VoGroupDataUnusableException;
+use OCA\UserVO\Service\Exception\VoLoginUnavailableException;
 
 class UserVOAuth extends Base {
     /** Fresh cache lifetime for fetchAllGroups(allowCached: true). */
     private const GROUP_CACHE_TTL_SECONDS = 300;
     /** Longer-lived fallback used only when a live fetch fails outright. */
     private const GROUP_CACHE_STALE_TTL_SECONDS = 3600;
+    /**
+     * After VO was unreachable, logins skip VO for this long; after a request
+     * for one login name failed once sent, that name's logins from the same
+     * client address do. NC re-checks a token on every
+     * request until a check succeeds, so without this each client request would
+     * ask VO again (and, during an outage, wait out the retry budget).
+     */
+    private const VO_DOWN_TTL_SECONDS = 60;
+    /**
+     * For this long after such a failure, only one request at a time asks VO
+     * (after an unusable answer: one per login name and client address).
+     */
+    private const VO_RECOVERY_SECONDS = 900;
+    /**
+     * Probe lock lifetime: well above ApiClient's retry budget plus NC's own
+     * DNS lookups, short enough that a crashed probe can't block for long.
+     */
+    private const VO_PROBE_TTL_SECONDS = 120;
+    /** At most one login_vo_unavailable audit entry per this interval. */
+    private const VO_DOWN_AUDIT_INTERVAL_SECONDS = 900;
 
     private $apiUrl;
     private $username;
@@ -36,8 +60,17 @@ class UserVOAuth extends Base {
     private AuditLogService $auditLogService;
     /** @var array|null Request-scoped memo for fetchAllGroups() - see that method. */
     private ?array $liveGroupsFetchMemo = null;
+    /**
+     * Last login name and password VO rejected, for this request only: NC asks
+     * again with the URL-decoded password, which must not count twice toward a
+     * VO lockout when it is the same.
+     * @var array{string, string}|null
+     */
+    private ?array $rejectedLogin = null;
+    private ?LoginBackoffStore $loginCache = null;
+    private ?\OCP\IRequest $request = null;
 
-    public function __construct($apiUrl = null, $username = null, $password = null, IConfig $config = null) {
+    public function __construct($apiUrl = null, $username = null, #[\SensitiveParameter] $password = null, IConfig $config = null) {
         parent::__construct('user_vo');
         $this->config = $config ?? \OC::$server->get(\OCP\IConfig::class);
         $this->configService = new ConfigService($this->config);
@@ -99,82 +132,216 @@ class UserVOAuth extends Base {
     }
 
     /**
+     * Exceptions created in here get stack traces without arguments: NC's own
+     * callers have the password as a plain argument, and NC's log writes the
+     * unfiltered trace of any logged exception, also of one it catches itself.
+     */
+    public function checkPassword($uid, #[\SensitiveParameter] $password) {
+        $ignoreArgs = ini_set('zend.exception_ignore_args', '1');
+        try {
+            return parent::checkPassword($uid, $password);
+        } finally {
+            if ($ignoreArgs !== false) {
+                ini_set('zend.exception_ignore_args', $ignoreArgs);
+            }
+        }
+    }
+
+    /**
      * Check if the provided credentials are valid and authenticate the user.
      *
      * @param string $uid      The canonical username
      * @param string $password The password
      *
-     * @return bool|string The authenticated user's ID if successful, otherwise false
+     * @return bool|string The authenticated user's ID if successful, false
+     *     when the login is refused: VO rejected the credentials, backend
+     *     conflict, or VO gave no verdict for a name this backend doesn't know
+     * @throws VoLoginUnavailableException When VO gave no definitive answer
+     *     for a user of this backend (see loginUndecided()).
      */
-    protected function checkCanonicalPassword($uid, $password) {
-        // Perform the necessary authentication logic using Vereinonline API
-        // Make API request to verify the credentials and retrieve user information
-        // Return the authenticated user's ID or false
-
-        // Example implementation:
-        $token = 'A/' . $this->username . '/' . md5($this->password);
-
-        $url = $this->apiUrl . "/?api=VerifyLogin";
-        $data = [
-            'user' => $uid,
-            'password' => $password,
-            'result' => 'id',
-        ];
-
-        $response = $this->makeRequest($url, $data, $token);
-
-        if ($response === null) {
-            logger('user_vo')->error('API request failed');
-            $this->auditLogService->log('login_failed', $uid, null, 'API request to VereinOnline failed');
-            return false;
-        } elseif (is_array($response) && isset($response[0]) && $response[0] !== '') {
-            // VO credentials verified - but refuse to proceed if $uid already
-            // belongs to a different backend's local account (see
-            // hasBackendConflict()'s doc-comment for why this matters beyond
-            // cosmetics). Checked before storeUser() so this app never
-            // creates its own bookkeeping row for a uid it doesn't actually
-            // own, and the login fails visibly instead of silently
-            // succeeding into an ambiguous identity.
-            if ($this->hasBackendConflict($uid)) {
-                $conflictingBackend = $this->getConflictingBackendName($uid);
-                logger('user_vo')->error("Refusing login: '$uid' already exists under a different authentication backend", ['uid' => $uid]);
-                $this->auditLogService->log('login_blocked_backend_conflict', $uid, null, "Login refused - '$uid' already exists under a different authentication backend" . ($conflictingBackend ? " ($conflictingBackend)" : ''));
-                return false;
-            }
-
-            // Authentication successful - store user first
-            $this->storeUser($uid);
-
-            // Fetch extended user data from VO and sync to NC
-            $voUserId = $response[0];
-            $voUserData = $this->fetchUserDataFromVO($voUserId);
-
-            if ($voUserData !== null) {
-                // Sync user data (display name, email, phone, metadata)
-                $this->syncUserData($uid, $voUserData);
-
-                // Sync user's group memberships (login-time group sync)
-                $this->syncUserGroupsOnLogin($uid, $voUserData);
-            } else {
-                logger('user_vo')->warning('Failed to fetch user data from VO after successful login', [
-                    'uid' => $uid,
-                    'vo_user_id' => $voUserId
-                ]);
-                $this->auditLogService->log('user_sync_failed', $uid, null, "Login succeeded but fetching user data from VereinOnline failed (vo_user_id=$voUserId) - display name/email/groups not updated this login");
-                // Continue login anyway - authentication was successful
-            }
-
-            return $uid;
-        } elseif (is_array($response) && isset($response['error'])) {
-            $errorMessage = $response['error'];
-            logger('user_vo')->error('User authentication error: ' . $errorMessage);
-            $this->auditLogService->log('login_failed', $uid, null, 'VereinOnline authentication error: ' . $errorMessage);
-            return false;
-        } else {
-            logger('user_vo')->error('Invalid API response: ' . json_encode($response), ['app' => 'user_vo']);
-            $this->auditLogService->log('login_failed', $uid, null, 'Invalid API response from VereinOnline');
+    protected function checkCanonicalPassword($uid, #[\SensitiveParameter] $password) {
+        if (!mb_check_encoding((string)$uid, 'UTF-8') || !mb_check_encoding((string)$password, 'UTF-8')) {
+            // Can't be VO credentials, and can't be sent as JSON.
+            $this->auditLogService->log('login_failed', mb_convert_encoding((string)$uid, 'UTF-8', 'UTF-8'), null, 'Login name or password is not valid UTF-8');
             return false;
         }
+
+        if ($this->rejectedLogin === [(string)$uid, (string)$password]) {
+            return false;
+        }
+
+        $cache = $this->loginCache();
+        $downKey = $this->loginCacheKey('vo_down');
+        $recoveryKey = $this->loginCacheKey('vo_recovery');
+        $probeKey = $this->loginCacheKey('vo_probe');
+        // Per address too: a request that makes VO fail must not block the
+        // user's own clients, which send the right password from elsewhere.
+        $client = md5((string)$uid . "\0" . $this->clientAddress());
+        $clientUndecidedKey = $this->loginCacheKey('vo_undecided_' . $client);
+        $clientRecoveryKey = $this->loginCacheKey('vo_undecided_recovery_' . $client);
+        $clientProbeKey = $this->loginCacheKey('vo_undecided_probe_' . $client);
+
+        $backoff = $this->backoffReason($downKey, $clientUndecidedKey);
+        if ($backoff !== null) {
+            return $this->loginUndecided((string)$uid, $backoff);
+        }
+
+        $probeToken = bin2hex(random_bytes(8));
+        $locks = [];
+        try {
+            // Each probe may wait out a timeout; one at a time keeps PHP workers free.
+            foreach ([$clientRecoveryKey => $clientProbeKey, $recoveryKey => $probeKey] as $recovery => $probe) {
+                if ($cache->get($recovery) === null) {
+                    continue;
+                }
+                if (!$cache->add($probe, $probeToken, self::VO_PROBE_TTL_SECONDS)) {
+                    return $this->loginUndecided((string)$uid, 'Another request is checking whether VereinOnline answers again');
+                }
+                $locks[$recovery] = $probe;
+            }
+            // The previous probe may have failed between the check above and taking the lock.
+            $backoff = $locks === [] ? null : $this->backoffReason($downKey, $clientUndecidedKey);
+            if ($backoff !== null) {
+                return $this->loginUndecided((string)$uid, $backoff);
+            }
+
+            $token = 'A/' . $this->username . '/' . md5($this->password);
+            $url = $this->apiUrl . "/?api=VerifyLogin";
+            $data = [
+                'user' => $uid,
+                'password' => $password,
+                'result' => 'id',
+            ];
+
+            try {
+                $response = $this->apiClient->makeRequestWithRetry($url, $data, $token);
+            } catch (VoApiUnreachableException $e) {
+                $cache->set($recoveryKey, '1', self::VO_RECOVERY_SECONDS);
+                $cache->set($downKey, '1', self::VO_DOWN_TTL_SECONDS);
+                return $this->loginUndecided((string)$uid, 'VereinOnline request failed: ' . $e->getMessage());
+            } catch (VoApiUnavailableException $e) {
+                // The request reached VO, so this may depend on it: back off for this name and address only.
+                $cache->set($clientRecoveryKey, '1', self::VO_RECOVERY_SECONDS);
+                $cache->set($clientUndecidedKey, '1', self::VO_DOWN_TTL_SECONDS);
+                return $this->loginUndecided((string)$uid, 'VereinOnline request failed: ' . $e->getMessage());
+            }
+            if (isset($locks[$recoveryKey])) {
+                $cache->remove($recoveryKey);
+            }
+
+            // VO's answer for both an unknown user and a wrong password.
+            $rejected = $response === [''];
+            $accepted = isset($response[0]) && (is_string($response[0]) || is_int($response[0])) && $response[0] !== '';
+            if (!$rejected && !$accepted) {
+                // Anything else, {"error": ...} included, is a VO-side
+                // problem, not a verdict on the password.
+                $shape = json_encode(self::describeUnexpectedShape($response));
+                logger('user_vo')->error('Unexpected VerifyLogin response from VereinOnline: ' . $shape, ['uid' => $uid]);
+                $cache->set($clientRecoveryKey, '1', self::VO_RECOVERY_SECONDS);
+                $cache->set($clientUndecidedKey, '1', self::VO_DOWN_TTL_SECONDS);
+                return $this->loginUndecided((string)$uid, 'Unexpected VerifyLogin response from VereinOnline: ' . $shape);
+            }
+            if (isset($locks[$clientRecoveryKey])) {
+                $cache->remove($clientRecoveryKey);
+            }
+        } finally {
+            foreach ($locks as $probe) {
+                $cache->removeIfEquals($probe, $probeToken);
+            }
+        }
+
+        if ($rejected) {
+            $this->rejectedLogin = [(string)$uid, (string)$password];
+            logger('user_vo')->info('VereinOnline rejected the credentials', ['uid' => $uid]);
+            $this->auditLogService->log('login_failed', $uid, null, 'VereinOnline rejected the credentials');
+            return false;
+        }
+
+        // VO credentials verified - but refuse to proceed if $uid already
+        // belongs to a different backend's local account (see
+        // hasBackendConflict()'s doc-comment for why this matters beyond
+        // cosmetics). Checked before storeUser() so this app never
+        // creates its own bookkeeping row for a uid it doesn't actually
+        // own, and the login fails visibly instead of silently
+        // succeeding into an ambiguous identity.
+        if ($this->hasBackendConflict($uid)) {
+            $conflictingBackend = $this->getConflictingBackendName($uid);
+            logger('user_vo')->error("Refusing login: '$uid' already exists under a different authentication backend", ['uid' => $uid]);
+            $this->auditLogService->log('login_blocked_backend_conflict', $uid, null, "Login refused - '$uid' already exists under a different authentication backend" . ($conflictingBackend ? " ($conflictingBackend)" : ''));
+            return false;
+        }
+
+        // Authentication successful - store user first
+        $this->storeUser($uid);
+
+        // Fetch extended user data from VO and sync to NC
+        $voUserId = (string)$response[0];
+        $voUserData = $this->fetchUserDataFromVO($voUserId);
+
+        if ($voUserData !== null) {
+            // Sync user data (display name, email, phone, metadata)
+            $this->syncUserData($uid, $voUserData);
+
+            // Sync user's group memberships (login-time group sync)
+            $this->syncUserGroupsOnLogin($uid, $voUserData);
+        } else {
+            logger('user_vo')->warning('Failed to fetch user data from VO after successful login', [
+                'uid' => $uid,
+                'vo_user_id' => $voUserId
+            ]);
+            $this->auditLogService->log('user_sync_failed', $uid, null, "Login succeeded but fetching user data from VereinOnline failed (vo_user_id=$voUserId) - display name/email/groups not updated this login");
+            // Continue login anyway - authentication was successful
+        }
+
+        return $uid;
+    }
+
+    /** Why VO must not be asked right now, or null. */
+    private function backoffReason(string $downKey, string $clientUndecidedKey): ?string {
+        if ($this->loginCache()->get($downKey) !== null) {
+            return 'VereinOnline unreachable within the last ' . self::VO_DOWN_TTL_SECONDS . ' s, not asked again yet';
+        }
+        if ($this->loginCache()->get($clientUndecidedKey) !== null) {
+            return 'VereinOnline gave no verdict for this login name and address within the last ' . self::VO_DOWN_TTL_SECONDS . ' s, not asked again yet';
+        }
+        return null;
+    }
+
+    /**
+     * VO gave no verdict. For a user of this backend, throw: false would make
+     * NC invalidate their app passwords. For any other name return false, so
+     * NC's brute-force throttle still counts the attempt (a wrong password for
+     * a local account also ends up here, even if this app has a row for it).
+     *
+     * @return false
+     * @throws VoLoginUnavailableException
+     */
+    private function loginUndecided(string $uid, string $reason): bool {
+        $known = $this->userExists($uid) && !$this->hasBackendConflict($uid);
+        $auditKey = $this->loginCacheKey('vo_down_audited');
+        if ($this->loginCache()->add($auditKey, '1', self::VO_DOWN_AUDIT_INTERVAL_SECONDS)) {
+            $this->auditLogService->log('login_vo_unavailable', $uid, null, $reason
+                . ($known ? ' - login not decided, app passwords kept' : ' - login refused, not a user of this app')
+                . ' (further entries suppressed for ' . (self::VO_DOWN_AUDIT_INTERVAL_SECONDS / 60) . ' min)');
+        }
+        if (!$known) {
+            return false;
+        }
+        // Details stay in the log and audit entry: WebDAV clients see this message.
+        throw new VoLoginUnavailableException('VereinOnline is currently unavailable, please try again later');
+    }
+
+    private function loginCacheKey(string $name): string {
+        return $name . '_' . md5((string)$this->apiUrl);
+    }
+
+    private function loginCache(): LoginBackoffStore {
+        return $this->loginCache ??= \OC::$server->get(LoginBackoffStore::class);
+    }
+
+    private function clientAddress(): string {
+        $this->request ??= \OC::$server->get(\OCP\IRequest::class);
+        return $this->request->getRemoteAddress();
     }
 
 
@@ -195,7 +362,7 @@ class UserVOAuth extends Base {
      * @param string $token Authorization token
      * @return array|null Response data or null on failure
      */
-    private function makeRequest($url, $data, $token) {
+    private function makeRequest($url, $data, #[\SensitiveParameter] $token) {
         // Use ApiClient with throwOnError=false to return null on failure (matches original behavior)
         return $this->apiClient->makeRequest($url, $data, $token, throwOnError: false);
     }
@@ -370,12 +537,16 @@ class UserVOAuth extends Base {
         return array_keys($array) === range(0, count($array) - 1);
     }
 
-    /** @return array{type: string, keys?: array, error?: string} Safe-to-log summary of a rejected response - keeps VO's own error message (the single most useful diagnostic, especially since this deployment has no direct nextcloud.log access) without dumping the full, possibly large, response body. */
+    /** @return array{type: string, keys?: array, value_types?: array, error?: string} Safe-to-log summary of a rejected response - keeps VO's own error message (the single most useful diagnostic, especially since this deployment has no direct nextcloud.log access) without dumping the full, possibly large, response body. */
     private static function describeUnexpectedShape($response): array {
         if (!is_array($response)) {
             return ['type' => get_debug_type($response)];
         }
-        $description = ['type' => 'array', 'keys' => array_slice(array_keys($response), 0, 10)];
+        $description = [
+            'type' => 'array',
+            'keys' => array_slice(array_keys($response), 0, 10),
+            'value_types' => array_map('get_debug_type', array_slice($response, 0, 10)),
+        ];
         if (isset($response['error']) && is_scalar($response['error'])) {
             $description['error'] = (string)$response['error'];
         }
@@ -672,7 +843,7 @@ class UserVOAuth extends Base {
                 'uid' => $uid,
                 'error' => $e->getMessage(),
                 'type' => get_class($e),
-                'trace' => $e->getTraceAsString()
+                'exception' => $e
             ]);
             return ['success' => false, 'photo_error' => null];
         }
@@ -1119,7 +1290,7 @@ class UserVOAuth extends Base {
             logger('user_vo')->error("Failed to sync groups during login", [
                 'uid' => $uid,
                 'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString()
+                'exception' => $e
             ]);
         }
     }
