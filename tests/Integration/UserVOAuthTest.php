@@ -489,6 +489,47 @@ class UserVOAuthTest extends TestCase {
 		$this->assertSame(4, $this->verifyLoginCalls);
 	}
 
+	/** Like NC's own callers: the password is a plain argument. */
+	private function checkPasswordLikeCore(UserVOAuth $auth, string $uid, string $password): bool|string {
+		return $auth->checkPassword($uid, $password);
+	}
+
+	public function testPasswordNeverReachesTheLog(): void {
+		$password = 'Secret-Pw-1'; // traces cut arguments after 15 characters
+		$known = $this->knownUser('logleak');
+		$entries = [];
+		$dispatcher = \OC::$server->get(\OCP\EventDispatcher\IEventDispatcher::class);
+		$listener = function (\OCP\Log\BeforeMessageLoggedEvent $event) use (&$entries) {
+			$entries[] = json_encode($event->getMessage(), JSON_PARTIAL_OUTPUT_ON_ERROR);
+		};
+		$dispatcher->addListener(\OCP\Log\BeforeMessageLoggedEvent::class, $listener);
+		$before = ini_set('zend.exception_ignore_args', '0');
+		try {
+			// VO down: whoever catches the exception logs it, e.g. NC's WebDAV code.
+			try {
+				$this->checkPasswordLikeCore($this->authWithMockedApiClient(fn() => null), $known, $password);
+				$this->fail('expected VoLoginUnavailableException');
+			} catch (VoLoginUnavailableException $e) {
+				\OCP\Log\logger('user_vo')->error('caught by NC', ['exception' => $e]);
+			}
+			$this->assertSame('0', ini_get('zend.exception_ignore_args'), 'must be restored');
+
+			// The sync after a successful login fails (a numeric userlogin is a TypeError).
+			$this->loginCache = null;
+			$auth = $this->authWithMockedApiClient(fn($url) => str_contains($url, 'VerifyLogin') ? ['999'] : ['id' => '999', 'userlogin' => 123]);
+			$this->assertSame($known, $this->checkPasswordLikeCore($auth, $known, $password));
+		} finally {
+			ini_set('zend.exception_ignore_args', (string)$before);
+			$dispatcher->removeListener(\OCP\Log\BeforeMessageLoggedEvent::class, $listener);
+		}
+
+		$log = implode("\n", $entries);
+		$this->assertStringContainsString('caught by NC', $log);
+		$this->assertStringContainsString('Failed to sync user data', $log);
+		$this->assertStringContainsString('checkPasswordLikeCore', $log, 'the traces must be in the entries');
+		$this->assertStringNotContainsString($password, $log);
+	}
+
 	public function testNumericVoIdIsAccepted(): void {
 		$uid = self::UID_PREFIX . 'intid';
 

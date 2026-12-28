@@ -654,6 +654,8 @@ During an outage:
   `allow_local_remote_servers` off (the default) NC resolves the host itself and reports a failed
   lookup as `LocalServerException` "No DNS record found"; that lookup runs outside the budget. Read
   timeouts and 5xx are not retried, so a wrong password never counts twice toward a VO lockout.
+- `UserVOAuth::checkPassword()` turns `zend.exception_ignore_args` on while it runs: NC logs the
+  unfiltered trace of any exception, and NC's callers have the password as an argument.
 - NC core calls the backend again with the URL-decoded password after a rejection. If it is the
   same, `UserVOAuth` answers from memory (this request only), so VO counts a typo once.
 - VO unreachable (`VoApiUnreachableException`: the request never reached VO, the same failures

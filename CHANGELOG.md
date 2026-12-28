@@ -19,8 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - On PHP 8.2 and newer, the VereinOnline API token and password no longer end up in
   `nextcloud.log` stack traces
-- A failed user or group sync no longer writes a stack trace that can contain part of a member's
-  password to `nextcloud.log`
+- A failed user or group sync during login no longer writes part of the member's password to
+  `nextcloud.log`
 
 ## [0.5.0] - 2026-08-30
 

@@ -132,6 +132,22 @@ class UserVOAuth extends Base {
     }
 
     /**
+     * Exceptions created in here get stack traces without arguments: NC's own
+     * callers have the password as a plain argument, and NC's log writes the
+     * unfiltered trace of any logged exception, also of one it catches itself.
+     */
+    public function checkPassword($uid, #[\SensitiveParameter] $password) {
+        $ignoreArgs = ini_set('zend.exception_ignore_args', '1');
+        try {
+            return parent::checkPassword($uid, $password);
+        } finally {
+            if ($ignoreArgs !== false) {
+                ini_set('zend.exception_ignore_args', $ignoreArgs);
+            }
+        }
+    }
+
+    /**
      * Check if the provided credentials are valid and authenticate the user.
      *
      * @param string $uid      The canonical username
@@ -827,7 +843,6 @@ class UserVOAuth extends Base {
                 'uid' => $uid,
                 'error' => $e->getMessage(),
                 'type' => get_class($e),
-                // Not getTraceAsString(): only NC's own formatting hides passwords.
                 'exception' => $e
             ]);
             return ['success' => false, 'photo_error' => null];
