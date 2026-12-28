@@ -352,7 +352,7 @@ describe('renderUsageStats', () => {
         stats[prefix + name + '_' + p] = prefix + name + '_' + p;
     }));
     add('', ['active']);
-    add('app_', ['browser', 'desktop', 'android', 'ios', 'talk', 'dav', 'other']);
+    add('app_', ['browser', 'desktop', 'android', 'ios', 'talk', 'dav', 'qrcode', 'other']);
     add('system_', ['windows', 'macos', 'linux', 'android', 'ios', 'unknown']);
     add('browser_', ['firefox', 'chrome', 'edge', 'safari', 'other']);
 

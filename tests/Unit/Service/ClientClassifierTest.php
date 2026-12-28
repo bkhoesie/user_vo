@@ -60,6 +60,11 @@ class ClientClassifierTest extends TestCase {
 			['Mozilla/5.0 (iPhone; CPU iPhone OS 17_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1', 'browser', 'ios', 'chrome'],
 			['Mozilla/5.0 (iPhone; CPU iPhone OS 17_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/133.0 Mobile/15E148 Safari/605.1.15', 'browser', 'ios', 'firefox'],
 			['Mozilla/5.0 (iPhone; CPU iPhone OS 17_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 EdgiOS/131.0.2903.68 Mobile/15E148 Safari/605.1.15', 'browser', 'ios', 'edge'],
+			// Named by Nextcloud
+			['QR Code login', 'qrcode', 'unknown', null],
+			['QR-Code-Anmeldung', 'qrcode', 'unknown', null],
+			['Přihlášení QR kódem', 'qrcode', 'unknown', null],
+			['QRコードログイン', 'qrcode', 'unknown', null],
 			// Anything else
 			['My Windows laptop', 'other', 'unknown', null],
 			['curl/8.5.0', 'other', 'unknown', null],

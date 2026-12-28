@@ -634,6 +634,8 @@ and dated the day that just ended; its periods count back from midnight. If cron
     for the day before, because a token only has its latest activity.
   - Hand-made or renamed app passwords count as "other", iPads in desktop mode as macOS, and
     background syncing as activity.
+  - Logins by QR code (Nextcloud 33 and newer) don't name the app or system; `app_qrcode_*` counts
+    them. Its name is translated, and a few languages (Turkish, Chinese) don't write "QR": "other".
   - Talk on phones doesn't name the system, so a phone not called iPhone or iPad counts as Android.
 
 ## API Integration

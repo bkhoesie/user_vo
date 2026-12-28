@@ -82,7 +82,7 @@ class UsageStatsServiceTest extends TestCase {
 		])->executeStatement();
 	}
 
-	private function token(string $uid, string $name, int $lastActivity): void {
+	private function token(string $uid, string $name, int $lastActivity, int $type = 1): void {
 		$qb = $this->connection->getQueryBuilder();
 		$qb->insert('authtoken')->values([
 			'uid' => $qb->createNamedParameter($uid),
@@ -90,6 +90,7 @@ class UsageStatsServiceTest extends TestCase {
 			'name' => $qb->createNamedParameter($name),
 			'token' => $qb->createNamedParameter(bin2hex(random_bytes(16))),
 			'last_activity' => $qb->createNamedParameter($lastActivity, \PDO::PARAM_INT),
+			'type' => $qb->createNamedParameter($type, \PDO::PARAM_INT),
 			'version' => $qb->createNamedParameter(2, \PDO::PARAM_INT),
 		])->executeStatement();
 	}
@@ -124,6 +125,12 @@ class UsageStatsServiceTest extends TestCase {
 
 	public function testOnlyVoAccountsCount(): void {
 		$this->token('teststats_local', self::DESKTOP, self::NOW);
+		$this->assertSame([], $this->nonZero());
+	}
+
+	public function testOneTimeLoginTokensDoNotCount(): void {
+		$this->member('teststats1');
+		$this->token('teststats1', 'One time login', self::NOW, 3);
 		$this->assertSame([], $this->nonZero());
 	}
 

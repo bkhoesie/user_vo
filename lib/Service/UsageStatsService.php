@@ -24,6 +24,8 @@ use OCP\IDBConnection;
  */
 class UsageStatsService {
     private const PERIOD_DAYS = [1, 7, 30];
+    /** IToken::ONETIME_TOKEN, missing in older Nextcloud: only exchanged for the app's real token. */
+    private const ONETIME_TOKEN = 3;
     /**
      * Members first active between midnight and the snapshot count for the day
      * before, since a token only has its latest activity. This limits that.
@@ -108,7 +110,7 @@ class UsageStatsService {
         }
 
         $qb = $this->connection->getQueryBuilder();
-        $qb->select('uid', 'name', 'last_activity')
+        $qb->select('uid', 'name', 'type', 'last_activity')
             ->from('authtoken')
             ->where($qb->expr()->gte(
                 'last_activity',
@@ -117,7 +119,7 @@ class UsageStatsService {
         $result = $qb->executeQuery();
         while ($row = $result->fetch()) {
             $member = $members[(string)$row['uid']] ?? null;
-            if ($member === null) {
+            if ($member === null || (int)$row['type'] === self::ONETIME_TOKEN) {
                 continue;
             }
             $client = $this->classifier->classify((string)$row['name']);

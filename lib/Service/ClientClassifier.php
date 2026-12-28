@@ -11,7 +11,7 @@ namespace OCA\UserVO\Service;
  * plus "…", so the end of a browser's User-Agent can be missing.
  */
 class ClientClassifier {
-    public const APPS = ['browser', 'desktop', 'android', 'ios', 'talk', 'dav', 'other'];
+    public const APPS = ['browser', 'desktop', 'android', 'ios', 'talk', 'dav', 'qrcode', 'other'];
     public const SYSTEMS = ['windows', 'macos', 'linux', 'android', 'ios', 'unknown'];
     public const BROWSERS = ['firefox', 'chrome', 'edge', 'safari', 'other'];
 
@@ -41,6 +41,9 @@ class ClientClassifier {
             preg_match('/^Mozilla\/5\.0 \(iOS\) (?:Nextcloud|ownCloud)-iOS|\(Nextcloud iOS\)$|^Nextcloud\/.* iOS [\d.]+\) Alamofire\//i', $name) === 1 => 'ios',
             preg_match('/^DAV(?:x5|droid)(?:\/|$)|\bThunderbird\/|\b(?:accountsd|dataaccessd|remindd|CalendarAgent)\//', $name) === 1 => 'dav',
             preg_match('/^Mozilla\/5\.0 \(.*(?:Gecko\/|AppleWebKit\/)/', $name) === 1 => 'browser',
+            // Nextcloud 33 and newer name logins by QR code themselves, in the member's
+            // language ("QR-Code-Anmeldung"), so the phone app behind them is unknown.
+            preg_match('/\bQR/u', $name) === 1 => 'qrcode',
             default => 'other',
         };
     }
@@ -49,7 +52,7 @@ class ClientClassifier {
         if ($app === 'android' || $app === 'ios') {
             return $app;
         }
-        if ($app === 'other') {
+        if ($app === 'other' || $app === 'qrcode') {
             return 'unknown';
         }
         // The host name in front is chosen by the member ("Android-PC").

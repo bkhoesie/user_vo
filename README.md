@@ -106,6 +106,7 @@ The **Usage Statistics** section shows how many VereinOnline members were active
 - The same numbers are saved once per day (**enabled by default**, can be disabled) and can be downloaded as a CSV file with one row per day. They are taken shortly after midnight (UTC), and the date is the day that just ended. A day is left out if Nextcloud's background jobs don't run within 2 hours after midnight (UTC), so set them to **Cron**, not AJAX. Only totals are saved, no names or device details.
 - An app syncing in the background counts as active.
 - Nextcloud deletes browser sessions on logout or after 1 to 15 days without use, so the real browser and system numbers are higher, mostly over 7 and 30 days. The overall number of active members also uses each member's last login, so it is closer, but it can still be slightly too low: a member who logs in on Monday, stays logged in and logs out on Friday counts as last active on Monday.
+- Phone apps connected with Nextcloud's QR code login are counted in a row of their own, because Nextcloud doesn't record which app or system it was.
 - App passwords created or renamed by hand have no recognizable name and count as "other".
 
 ### Upgrading from v0.2.2
