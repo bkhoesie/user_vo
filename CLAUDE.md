@@ -629,7 +629,8 @@ and dated the day that just ended; its periods count back from midnight. If cron
 - **Accepted limits:** browser and system counts over 7 and 30 days are too low, because core
   deletes browser sessions on logout or after `session_lifetime`/`remember_login_cookie_lifetime`;
   hand-made or renamed app passwords count as "other"; iPads in desktop mode count as macOS;
-  background syncing counts as activity.
+  background syncing counts as activity; Talk on phones doesn't name the system, so a
+  phone not called iPhone or iPad counts as Android.
 
 ## API Integration
 

@@ -5,7 +5,8 @@ use OCA\UserVO\Service\ClientClassifier;
 use Test\TestCase;
 
 /**
- * Names as the clients send them at login (checked against their sources),
+ * Names as the clients send them at login (checked against their sources, old
+ * versions included),
  * shortened the way Nextcloud stores them.
  */
 class ClientClassifierTest extends TestCase {
@@ -29,8 +30,16 @@ class ClientClassifierTest extends TestCase {
 			['Mozilla/5.0 (Android) Nextcloud Talk v23.0.0', 'talk', 'android', null],
 			['Mozilla/5.0 (iOS) Nextcloud-Talk v20.1.0', 'talk', 'ios', null],
 			['Some iPad (Nextcloud Talk)', 'talk', 'ios', null],
-			['Windows (Nextcloud Talk)', 'talk', 'ios', null],
 			['somehost (Nextcloud Talk - macOS)', 'talk', 'macos', null],
+			// Nextcloud apps, names from older versions
+			['Samsung SM-G991B (Android)', 'android', 'android', null],
+			['iPhone von Max (Nextcloud iOS)', 'ios', 'ios', null],
+			['Nextcloud/6.0.0 (it.twsweb.Nextcloud; build:1; iOS 17.5.0) Alamofire/5.9.1', 'ios', 'ios', null],
+			['iPhone (Nextcloud Talk', 'talk', 'ios', null],
+			['Samsung SM-G991B (Nextcloud Talk)', 'talk', 'android', null],
+			['my-pc (Talk Desktop Client - Windows)', 'talk', 'windows', null],
+			['DAVx5', 'dav', 'android', null],
+			['DAVx5/4.2.5-ose (2022/09/02; dav4jvm; okhttp/4.10.0) Android/13', 'dav', 'android', null],
 			// Calendar and contacts
 			['DAVx5/4.4.5-ose (at.bitfire.davdroid)', 'dav', 'android', null],
 			['Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Thunderbird/128.5.0', 'dav', 'linux', null],

@@ -28,33 +28,41 @@ class ClientClassifier {
         ];
     }
 
+    /**
+     * A token keeps the name from its login for years, so names of old app
+     * versions stay in use. ClientClassifierTest lists them all.
+     */
     private function app(string $name): string {
         return match (true) {
             preg_match('/\(Desktop Client - [^()]+\)$|^Mozilla\/5\.0 \([^()]+\) (?:mirall|csyncoC)\//', $name) === 1 => 'desktop',
-            // "Nextcloud-Talk v1", "Nextcloud Talk v1", "<device> (Nextcloud Talk)", "<host> (Nextcloud Talk - macOS)"
-            preg_match('/^Mozilla\/5\.0 \([^()]+\) Nextcloud[- ]Talk v|\((?:Nextcloud )?Talk(?: - [^()]+)?\)$/', $name) === 1 => 'talk',
-            preg_match('/^Mozilla\/5\.0 \(Android[^()]*\) (?:Mobile )?(?:Nextcloud|ownCloud)-android/i', $name) === 1 => 'android',
-            preg_match('/^Mozilla\/5\.0 \(iOS\) (?:Nextcloud|ownCloud)-iOS/i', $name) === 1 => 'ios',
-            preg_match('/^DAV(?:x5|droid)\/|\bThunderbird\/|\b(?:accountsd|dataaccessd|remindd|CalendarAgent)\//', $name) === 1 => 'dav',
+            // One Talk for iOS version leaves out the closing bracket.
+            preg_match('/^Mozilla\/5\.0 \([^()]+\) Nextcloud[- ]Talk v|\((?:Nextcloud )?Talk(?:(?: Desktop Client)? - [^()]+)?\)?$/', $name) === 1 => 'talk',
+            preg_match('/^Mozilla\/5\.0 \(Android[^()]*\) (?:Mobile )?(?:Nextcloud|ownCloud)-android|. \(Android\)$/i', $name) === 1 => 'android',
+            preg_match('/^Mozilla\/5\.0 \(iOS\) (?:Nextcloud|ownCloud)-iOS|\(Nextcloud iOS\)$|^Nextcloud\/.* iOS [\d.]+\) Alamofire\//i', $name) === 1 => 'ios',
+            preg_match('/^DAV(?:x5|droid)(?:\/|$)|\bThunderbird\/|\b(?:accountsd|dataaccessd|remindd|CalendarAgent)\//', $name) === 1 => 'dav',
             preg_match('/^Mozilla\/5\.0 \(.*(?:Gecko\/|AppleWebKit\/)/', $name) === 1 => 'browser',
             default => 'other',
         };
     }
 
     private function system(string $name, string $app): string {
-        // The host or device name in front is chosen by the member ("Android-PC").
-        if (preg_match('/\((?:Desktop Client|(?:Nextcloud )?Talk) - ([^()]+)\)$/', $name, $matches) === 1) {
+        if ($app === 'android' || $app === 'ios') {
+            return $app;
+        }
+        if ($app === 'other') {
+            return 'unknown';
+        }
+        // The host name in front is chosen by the member ("Android-PC").
+        if (preg_match('/\((?:Desktop Client|(?:Nextcloud )?Talk(?: Desktop Client)?) - ([^()]+)\)$/', $name, $matches) === 1) {
             $name = $matches[1];
         } elseif ($app === 'talk' && !str_starts_with($name, 'Mozilla/')) {
-            // Only Talk for iOS leaves out the system.
-            return 'ios';
-        } elseif ($app === 'other') {
-            return 'unknown';
+            // "iPhone (Nextcloud Talk)" or "Samsung SM-G991B (Nextcloud Talk)".
+            return preg_match('/iPhone|iPad|iPod/i', $name) === 1 ? 'ios' : 'android';
         }
 
         return match (true) {
             preg_match('/iPhone|iPad|iPod|\(iOS\)|^iOS\//', $name) === 1 => 'ios',
-            preg_match('/Android|^DAV(?:x5|droid)\//', $name) === 1 => 'android',
+            preg_match('/Android|^DAV(?:x5|droid)/', $name) === 1 => 'android',
             str_contains($name, 'Windows') => 'windows',
             preg_match('/Macintosh|Mac ?OS/i', $name) === 1 => 'macos',
             str_contains($name, 'Linux') => 'linux',
