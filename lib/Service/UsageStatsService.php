@@ -1,0 +1,252 @@
+<?php
+declare(strict_types=1);
+
+namespace OCA\UserVO\Service;
+
+use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\DB\Exception as DBException;
+use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\IConfig;
+use OCP\IDBConnection;
+
+/**
+ * How many VO members use Nextcloud, and with which apps and systems.
+ *
+ * Reads Nextcloud's login tokens (oc_authtoken, read-only: there is no public
+ * API to list all of them) and each member's last login. Only totals leave
+ * this class or get stored, never names or client strings.
+ *
+ * Every snapshot stores all periods, since members active in 30 days can't be
+ * worked out from daily totals. Nextcloud deletes browser sessions on logout
+ * or after 1-15 idle days, so browser counts over 7 and 30 days are too low;
+ * the last login keeps the overall active counts right.
+ */
+class UsageStatsService {
+    private const PERIOD_DAYS = [1, 7, 30];
+
+    private IDBConnection $connection;
+    private IConfig $config;
+    private ITimeFactory $time;
+    private ClientClassifier $classifier;
+
+    public function __construct(
+        IDBConnection $connection,
+        IConfig $config,
+        ITimeFactory $time,
+        ClientClassifier $classifier
+    ) {
+        $this->connection = $connection;
+        $this->config = $config;
+        $this->time = $time;
+        $this->classifier = $classifier;
+    }
+
+    /**
+     * Metric names in display order, e.g. accounts, active_7d, app_desktop_30d.
+     *
+     * @return list<string>
+     */
+    public static function metricNames(): array {
+        $prefixes = ['active'];
+        foreach (ClientClassifier::APPS as $app) {
+            $prefixes[] = 'app_' . $app;
+        }
+        foreach (ClientClassifier::SYSTEMS as $system) {
+            $prefixes[] = 'system_' . $system;
+        }
+        foreach (ClientClassifier::BROWSERS as $browser) {
+            $prefixes[] = 'browser_' . $browser;
+        }
+
+        $names = ['accounts'];
+        foreach ($prefixes as $prefix) {
+            foreach (self::PERIOD_DAYS as $days) {
+                $names[] = $prefix . '_' . $days . 'd';
+            }
+        }
+
+        return $names;
+    }
+
+    /**
+     * Current numbers. A member counts once per metric, however many devices
+     * they use.
+     *
+     * @return array<string, int> keyed by metricNames()
+     */
+    public function getCurrentStats(): array {
+        $now = $this->time->getTime();
+        $members = $this->members();
+
+        /** @var array<string, array<string, true>> $seen metric => members */
+        $seen = [];
+        $add = static function (string $member, int $lastActive, array $prefixes) use (&$seen, $now): void {
+            foreach (self::PERIOD_DAYS as $days) {
+                if ($lastActive > $now - $days * 86400) {
+                    foreach ($prefixes as $prefix) {
+                        $seen[$prefix . '_' . $days . 'd'][$member] = true;
+                    }
+                }
+            }
+        };
+
+        foreach ($this->lastLogins(array_map('strval', array_keys($members))) as $uid => $lastLogin) {
+            $add($members[$uid], $lastLogin, ['active']);
+        }
+
+        $qb = $this->connection->getQueryBuilder();
+        $qb->select('uid', 'name', 'last_activity')
+            ->from('authtoken')
+            ->where($qb->expr()->gt(
+                'last_activity',
+                $qb->createNamedParameter($now - max(self::PERIOD_DAYS) * 86400, IQueryBuilder::PARAM_INT)
+            ));
+        $result = $qb->executeQuery();
+        while ($row = $result->fetch()) {
+            $member = $members[(string)$row['uid']] ?? null;
+            if ($member === null) {
+                continue;
+            }
+            $client = $this->classifier->classify((string)$row['name']);
+            $prefixes = ['active', 'app_' . $client['app'], 'system_' . $client['system']];
+            if ($client['browser'] !== null) {
+                $prefixes[] = 'browser_' . $client['browser'];
+            }
+            $add($member, (int)$row['last_activity'], $prefixes);
+        }
+        $result->closeCursor();
+
+        $stats = [];
+        foreach (self::metricNames() as $metric) {
+            $stats[$metric] = count($seen[$metric] ?? []);
+        }
+        $stats['accounts'] = count(array_unique($members));
+
+        return $stats;
+    }
+
+    /**
+     * Saves today's (UTC) snapshot unless there is one already.
+     *
+     * @return bool whether a snapshot was saved
+     */
+    public function recordDailyStats(): bool {
+        $day = gmdate('Y-m-d', $this->time->getTime());
+
+        $qb = $this->connection->getQueryBuilder();
+        $qb->select('metric')
+            ->from('user_vo_daily_stats')
+            ->where($qb->expr()->eq('stat_day', $qb->createNamedParameter($day)))
+            ->setMaxResults(1);
+        $result = $qb->executeQuery();
+        $exists = $result->fetchOne() !== false;
+        $result->closeCursor();
+        if ($exists) {
+            return false;
+        }
+
+        $stats = $this->getCurrentStats();
+
+        // All or nothing: a partial day would never be completed.
+        $this->connection->beginTransaction();
+        try {
+            foreach ($stats as $metric => $value) {
+                $qb = $this->connection->getQueryBuilder();
+                $qb->insert('user_vo_daily_stats')
+                    ->values([
+                        'stat_day' => $qb->createNamedParameter($day),
+                        'metric' => $qb->createNamedParameter($metric),
+                        'metric_value' => $qb->createNamedParameter($value, IQueryBuilder::PARAM_INT),
+                    ])
+                    ->executeStatement();
+            }
+            $this->connection->commit();
+        } catch (\Throwable $e) {
+            $this->connection->rollBack();
+            if ($e instanceof DBException && $e->getReason() === DBException::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
+                return false; // Another cron process saved the day first.
+            }
+            throw $e;
+        }
+
+        return true;
+    }
+
+    /**
+     * @return array{days: int, first_day: ?string}
+     */
+    public function getRecordingStatus(): array {
+        $qb = $this->connection->getQueryBuilder();
+        $qb->select('stat_day')
+            ->from('user_vo_daily_stats')
+            ->where($qb->expr()->eq('metric', $qb->createNamedParameter('accounts')))
+            ->orderBy('stat_day', 'ASC');
+        $result = $qb->executeQuery();
+        $days = $result->fetchAll();
+        $result->closeCursor();
+
+        return [
+            'days' => count($days),
+            'first_day' => $days === [] ? null : (string)$days[0]['stat_day'],
+        ];
+    }
+
+    /**
+     * All snapshots, oldest first: one row per day, one column per metric. A
+     * metric that didn't exist yet on a day is left empty.
+     */
+    public function getDailyStatsAsCsv(): string {
+        $qb = $this->connection->getQueryBuilder();
+        $qb->select('stat_day', 'metric', 'metric_value')
+            ->from('user_vo_daily_stats')
+            ->orderBy('stat_day', 'ASC');
+        $result = $qb->executeQuery();
+        $days = [];
+        while ($row = $result->fetch()) {
+            $days[(string)$row['stat_day']][(string)$row['metric']] = (int)$row['metric_value'];
+        }
+        $result->closeCursor();
+
+        $metrics = self::metricNames();
+        $lines = [implode(',', ['date', ...$metrics])];
+        foreach ($days as $day => $values) {
+            $line = [$day];
+            foreach ($metrics as $metric) {
+                $line[] = (string)($values[$metric] ?? '');
+            }
+            $lines[] = implode(',', $line);
+        }
+
+        return implode("\n", $lines) . "\n";
+    }
+
+    /**
+     * Nextcloud uid => member. Accounts differing only in case, left over from
+     * before uids were lowercased, are one member.
+     *
+     * @return array<array-key, string>
+     */
+    private function members(): array {
+        $qb = $this->connection->getQueryBuilder();
+        $qb->select('uid')
+            ->from('user_vo')
+            ->where($qb->expr()->eq('backend', $qb->createNamedParameter('user_vo')));
+        $result = $qb->executeQuery();
+        $members = [];
+        while ($row = $result->fetch()) {
+            $uid = (string)preg_replace('/!duplicate$/', '', (string)$row['uid']);
+            $members[$uid] = strtolower($uid);
+        }
+        $result->closeCursor();
+
+        return $members;
+    }
+
+    /**
+     * @param list<string> $uids
+     * @return array<array-key, int> uid => Unix timestamp
+     */
+    private function lastLogins(array $uids): array {
+        return array_map('intval', $this->config->getUserValueForUsers('login', 'lastLogin', $uids));
+    }
+}

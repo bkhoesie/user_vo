@@ -52,7 +52,8 @@ class UserVOAdminSettings implements ISettings {
         return new TemplateResponse('user_vo', 'admin', [
             'config_status' => $configStatus,
             'sync_settings' => $syncSettings,
-            'nightly_sync' => $nightlySync
+            'nightly_sync' => $nightlySync,
+            'daily_stats_enabled' => $this->configService->get('enable_daily_stats', 'true') === 'true'
         ], '');
     }
 

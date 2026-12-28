@@ -11,6 +11,7 @@ const {
     addPlaceholdersForMissingParents,
     sortGroupsHierarchically,
     renderAuditLogEntry,
+    renderUsageStats,
 } = require('../admin.js');
 
 describe('escapeHtml', () => {
@@ -343,3 +344,26 @@ describe('renderAuditLogEntry', () => {
 // See admin.interactions.test.js for closure-bound DOM-wiring tests (button
 // clicks, keydown listeners) - those need a real isolated DOM/event dispatch
 // and run under a different Jest environment than this file.
+
+describe('renderUsageStats', () => {
+    // Every metric name appears as its own value, so a missing one shows up as "undefined".
+    const stats = { accounts: 42 };
+    const add = (prefix, names) => names.forEach(name => ['1d', '7d', '30d'].forEach(p => {
+        stats[prefix + name + '_' + p] = prefix + name + '_' + p;
+    }));
+    add('', ['active']);
+    add('app_', ['browser', 'desktop', 'android', 'ios', 'talk', 'dav', 'other']);
+    add('system_', ['windows', 'macos', 'linux', 'android', 'ios', 'unknown']);
+    add('browser_', ['firefox', 'chrome', 'edge', 'safari', 'other']);
+
+    test('shows every metric', () => {
+        const html = renderUsageStats(stats, { days: 0, first_day: null });
+        Object.values(stats).forEach(value => expect(html).toContain(String(value)));
+        expect(html).not.toContain('undefined');
+        expect(html).toContain('nothing saved yet');
+    });
+
+    test('shows since when daily stats are saved', () => {
+        expect(renderUsageStats(stats, { days: 3, first_day: '2026-12-28' })).toContain('3 day(s) saved since 2026-12-28');
+    });
+});

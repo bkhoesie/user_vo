@@ -717,6 +717,7 @@
     border-radius: 3px;
 }
 
+.usage-stats-section,
 .audit-log-section {
     margin-top: 30px;
     padding: 20px;
@@ -897,12 +898,14 @@
         color: #aaa !important;
     }
 
+    .usage-stats-section,
     .audit-log-section {
         background: #2d323b;
         color: #f3f3f3;
         border: 1px solid #444b58;
     }
 
+    .usage-stats-section p,
     .audit-log-section p {
         color: #f3f3f3;
     }
@@ -1011,12 +1014,14 @@
     color: #aaa !important;
 }
 
+[data-theme-dark] .usage-stats-section,
 [data-theme-dark] .audit-log-section {
     background: #2d323b;
     color: #f3f3f3;
     border: 1px solid #444b58;
 }
 
+[data-theme-dark] .usage-stats-section p,
 [data-theme-dark] .audit-log-section p {
     color: #f3f3f3;
 }
@@ -1364,6 +1369,10 @@
 }
 
 /* Groups table */
+.usage-stats-section .usage-stats-table {
+    max-width: 700px;
+}
+
 .vo-groups-table {
     width: 100%;
     border-collapse: collapse;

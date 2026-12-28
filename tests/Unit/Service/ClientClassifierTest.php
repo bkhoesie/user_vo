@@ -1,0 +1,74 @@
+<?php
+namespace OCA\UserVO\Tests\Unit\Service;
+
+use OCA\UserVO\Service\ClientClassifier;
+use Test\TestCase;
+
+/**
+ * Names as the clients send them at login (checked against their sources),
+ * shortened the way Nextcloud stores them.
+ */
+class ClientClassifierTest extends TestCase {
+	/** Same as OC\Authentication\Token\Manager::generateToken(). */
+	private static function stored(string $name): string {
+		return mb_strlen($name) > 128 ? mb_substr($name, 0, 120) . '…' : $name;
+	}
+
+	/** One method, not a data provider: annotations vs. attributes differ across the PHPUnit versions in CI. */
+	public function testKnownClients(): void {
+		$cases = [
+			// Nextcloud apps
+			['Mozilla/5.0 (Macintosh) mirall/3.16.0 (Nextcloud, macos-24.1.0 ClientArchitecture: arm64 OsArchitecture: arm64)', 'desktop', 'macos', null],
+			['Mozilla/5.0 (Windows) mirall/3.13.2stable-Win64 (build 20240723) (Nextcloud, windows-10.0.19045 ClientArchitecture: x86_64 OsArchitecture: x86_64)', 'desktop', 'windows', null],
+			['Mozilla/5.0 (Linux) mirall/3.7.3 (Nextcloud, debian-6.1.0 ClientArchitecture: x86_64 OsArchitecture: x86_64)', 'desktop', 'linux', null],
+			['android-windows (Desktop Client - Linux)', 'desktop', 'linux', null],
+			['MacBook-Pro.local (Desktop Client - Macintosh)', 'desktop', 'macos', null],
+			['Mozilla/5.0 (Android) Nextcloud-android/3.30.0', 'android', 'android', null],
+			['Mozilla/5.0 (iOS) Nextcloud-iOS/6.2.0', 'ios', 'ios', null],
+			['Mozilla/5.0 (Android) Nextcloud-Talk v20.1.0', 'talk', 'android', null],
+			['Mozilla/5.0 (Android) Nextcloud Talk v23.0.0', 'talk', 'android', null],
+			['Mozilla/5.0 (iOS) Nextcloud-Talk v20.1.0', 'talk', 'ios', null],
+			['Some iPad (Nextcloud Talk)', 'talk', 'ios', null],
+			['Windows (Nextcloud Talk)', 'talk', 'ios', null],
+			['somehost (Nextcloud Talk - macOS)', 'talk', 'macos', null],
+			// Calendar and contacts
+			['DAVx5/4.4.5-ose (at.bitfire.davdroid)', 'dav', 'android', null],
+			['Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Thunderbird/128.5.0', 'dav', 'linux', null],
+			['iOS/17.5 (21F79) accountsd/1.0', 'dav', 'ios', null],
+			['macOS/14.5 (23F79) dataaccessd/1.0', 'dav', 'macos', null],
+			// Browsers
+			['Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0', 'browser', 'windows', 'firefox'],
+			['Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0', 'browser', 'android', 'firefox'],
+			['Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 'browser', 'linux', 'chrome'],
+			['Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36', 'browser', 'android', 'chrome'],
+			['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0', 'browser', 'windows', 'edge'],
+			['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0', 'browser', 'macos', 'edge'],
+			['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 OPR/116.0.0.0', 'browser', 'macos', 'other'],
+			['Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/27.0 Chrome/125.0.0.0 Mobile Safari/537.36', 'browser', 'android', 'other'],
+			['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15', 'browser', 'macos', 'safari'],
+			['Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1', 'browser', 'ios', 'safari'],
+			['Mozilla/5.0 (iPhone; CPU iPhone OS 17_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1', 'browser', 'ios', 'chrome'],
+			['Mozilla/5.0 (iPhone; CPU iPhone OS 17_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/133.0 Mobile/15E148 Safari/605.1.15', 'browser', 'ios', 'firefox'],
+			['Mozilla/5.0 (iPhone; CPU iPhone OS 17_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 EdgiOS/131.0.2903.68 Mobile/15E148 Safari/605.1.15', 'browser', 'ios', 'edge'],
+			// Anything else
+			['My Windows laptop', 'other', 'unknown', null],
+			['curl/8.5.0', 'other', 'unknown', null],
+			['unknown browser', 'other', 'unknown', null],
+			['', 'other', 'unknown', null],
+		];
+
+		$classifier = new ClientClassifier();
+		foreach ($cases as [$name, $app, $system, $browser]) {
+			$this->assertSame(
+				['app' => $app, 'system' => $system, 'browser' => $browser],
+				$classifier->classify(self::stored($name)),
+				self::stored($name)
+			);
+			$this->assertContains($app, ClientClassifier::APPS);
+			$this->assertContains($system, ClientClassifier::SYSTEMS);
+			if ($browser !== null) {
+				$this->assertContains($browser, ClientClassifier::BROWSERS);
+			}
+		}
+	}
+}

@@ -1,0 +1,79 @@
+<?php
+declare(strict_types=1);
+
+namespace OCA\UserVO\Controller;
+
+use OCA\UserVO\Service\ConfigService;
+use OCA\UserVO\Service\UsageStatsService;
+use OCP\AppFramework\Controller;
+use OCP\AppFramework\Http\DataDownloadResponse;
+use OCP\AppFramework\Http\JSONResponse;
+use OCP\IRequest;
+use Psr\Log\LoggerInterface;
+
+/**
+ * Controller for usage statistics. Admin-only, like every controller here
+ * (no NoAdminRequired annotation).
+ */
+class UsageStatsController extends Controller {
+	private UsageStatsService $usageStatsService;
+	private ConfigService $configService;
+	private LoggerInterface $logger;
+
+	public function __construct(
+		string $appName,
+		IRequest $request,
+		UsageStatsService $usageStatsService,
+		ConfigService $configService,
+		LoggerInterface $logger
+	) {
+		parent::__construct($appName, $request);
+		$this->usageStatsService = $usageStatsService;
+		$this->configService = $configService;
+		$this->logger = $logger;
+	}
+
+	/**
+	 * Current usage numbers, and how many daily snapshots there are
+	 *
+	 * @NoCSRFRequired
+	 * @return JSONResponse
+	 */
+	public function current(): JSONResponse {
+		try {
+			return new JSONResponse([
+				'success' => true,
+				'stats' => $this->usageStatsService->getCurrentStats(),
+				'recorded' => $this->usageStatsService->getRecordingStatus(),
+			]);
+		} catch (\Throwable $e) {
+			$this->logger->error('Failed to load usage statistics', ['app' => 'user_vo', 'exception' => $e]);
+			return new JSONResponse(['success' => false, 'error' => 'Failed to load usage statistics']);
+		}
+	}
+
+	/**
+	 * Download all daily snapshots as CSV
+	 *
+	 * @NoCSRFRequired
+	 * @return DataDownloadResponse
+	 */
+	public function download(): DataDownloadResponse {
+		$filename = 'user_vo_daily_stats_' . date('Y-m-d') . '.csv';
+
+		return new DataDownloadResponse($this->usageStatsService->getDailyStatsAsCsv(), $filename, 'text/csv');
+	}
+
+	/**
+	 * Turn daily recording on or off
+	 *
+	 * @return JSONResponse
+	 */
+	public function saveSettings(): JSONResponse {
+		// See ConfigController::saveNightlySyncSetting() for FILTER_VALIDATE_BOOLEAN.
+		$enabled = filter_var($this->request->getParam('enabled', false), FILTER_VALIDATE_BOOLEAN);
+		$this->configService->set('enable_daily_stats', $enabled ? 'true' : 'false');
+
+		return new JSONResponse(['success' => true]);
+	}
+}

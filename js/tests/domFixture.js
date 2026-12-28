@@ -23,17 +23,19 @@ const ELEMENT_IDS = [
     'all-users-list', 'all-users-results', 'api-password', 'api-url', 'api-username',
     'bulk-create-accounts-btn', 'bulk-create-groups', 'bulk-create-status', 'bulk-delete-groups',
     'bulk-sync-groups', 'clear-config', 'collapse-all-groups', 'config-message-admin',
-    'config-message-configphp', 'duplicate-list', 'duplicate-results', 'enable-nightly-group-sync',
+    'config-message-configphp', 'download-daily-stats', 'duplicate-list', 'duplicate-results',
+    'enable-daily-stats', 'enable-nightly-group-sync',
     'enable-nightly-user-sync', 'expand-all-groups', 'full-resync', 'full-resync-status',
     'groups-list', 'groups-results',
     'groups-status', 'groups-summary', 'load-all-vo-groups', 'load-managed-groups',
+    'load-usage-stats',
     'nightly-sync-error', 'nightly-sync-error-container', 'nightly-sync-last-run',
     'nightly-sync-status-badge', 'nightly-sync-summary', 'scan-duplicates', 'scan-results',
     'search-vo-users-btn', 'search-vo-users-status', 'select-all-groups', 'select-all-sync-users',
     'select-all-vo-users', 'summary-info', 'sync-all-groups', 'sync-all-groups-shortcut',
     'sync-all-users', 'sync-all-users-shortcut',
     'sync-all-users-status', 'sync-email', 'sync-photo', 'sync-selected-users-btn',
-    'user-sync-list', 'user-sync-results', 'user-sync-summary', 'view-local-data',
+    'usage-stats-results', 'user-sync-list', 'user-sync-results', 'user-sync-summary', 'view-local-data',
     'view-user-metadata', 'vo-user-search', 'vo-user-search-list', 'vo-user-search-results',
     'vo-user-search-summary', 'vo-user-search-warning',
 ];
@@ -45,7 +47,7 @@ const ELEMENT_IDS = [
 // a <div> is just an inert JS expando, not real form-control behavior.
 const BUTTON_ELEMENT_IDS = new Set([
     'full-resync', 'sync-all-users', 'sync-all-groups',
-    'sync-all-users-shortcut', 'sync-all-groups-shortcut',
+    'sync-all-users-shortcut', 'sync-all-groups-shortcut', 'load-usage-stats',
 ]);
 
 function buildFixtureHtml() {
@@ -53,7 +55,7 @@ function buildFixtureHtml() {
         if (id === 'vo-user-search' || id === 'api-url' || id === 'api-username' || id === 'api-password') {
             return `<input id="${id}" />`;
         }
-        if (id.startsWith('sync-email') || id.startsWith('sync-photo') || id.startsWith('enable-nightly') || id.startsWith('select-all')) {
+        if (id.startsWith('sync-email') || id.startsWith('sync-photo') || id.startsWith('enable-') || id.startsWith('select-all')) {
             return `<input type="checkbox" id="${id}" />`;
         }
         if (BUTTON_ELEMENT_IDS.has(id)) {

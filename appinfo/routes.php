@@ -41,6 +41,11 @@ return [
         ['name' => 'group_sync#syncAllGroups', 'url' => '/admin/sync-all-groups', 'verb' => 'POST'],
         ['name' => 'group_sync#syncSelectedGroups', 'url' => '/admin/sync-selected-groups', 'verb' => 'POST'],
 
+        // Usage Statistics (UsageStatsController)
+        ['name' => 'usage_stats#current', 'url' => '/admin/usage-stats/current', 'verb' => 'GET'],
+        ['name' => 'usage_stats#download', 'url' => '/admin/usage-stats/download', 'verb' => 'GET'],
+        ['name' => 'usage_stats#saveSettings', 'url' => '/admin/usage-stats/settings', 'verb' => 'POST'],
+
         // Audit Log (AuditLogController)
         ['name' => 'audit_log#fetchRecent', 'url' => '/admin/audit-log/recent', 'verb' => 'GET'],
         ['name' => 'audit_log#download', 'url' => '/admin/audit-log/download', 'verb' => 'GET'],

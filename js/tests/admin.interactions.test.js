@@ -91,6 +91,26 @@ describe('interactive DOM wiring (jsdom integration - loads the real admin.js)',
         }
     });
 
+    test('clicking "Show Current Usage" loads the usage statistics', () => {
+        document.getElementById('load-usage-stats').click();
+
+        const calls = callsTo('/apps/user_vo/admin/usage-stats/current');
+        expect(calls.length).toBeGreaterThanOrEqual(1);
+        expect(document.getElementById('download-daily-stats').href).toContain('/apps/user_vo/admin/usage-stats/download');
+    });
+
+    test('the daily stats checkbox POSTs its new state', () => {
+        document.getElementById('enable-daily-stats').click();
+
+        const calls = callsTo('/apps/user_vo/admin/usage-stats/settings');
+        expect(calls.length).toBeGreaterThanOrEqual(1);
+        for (const [, options] of calls) {
+            expect(options.method).toBe('POST');
+            expect(options.headers.requesttoken).toBe('test-token');
+            expect(JSON.parse(options.body)).toEqual({ enabled: true });
+        }
+    });
+
     test('clicking "Full Resync" POSTs to sync-from-vo first', () => {
         document.getElementById('full-resync').click();
 

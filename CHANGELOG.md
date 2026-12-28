@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Usage statistics on the admin page: how many members are active, and with which apps, systems and
+  browsers. The numbers are saved once per day (totals only, can be turned off) and can be
+  downloaded as CSV
+
 ### Fixed
 - App passwords and desktop/mobile client logins no longer stop working after VereinOnline was
   briefly unreachable; clients get a temporary error and retry instead of needing a new login.

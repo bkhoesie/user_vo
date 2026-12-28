@@ -424,6 +424,7 @@ This is **critical for PHP files** that might contain credentials (config files,
 - `GroupManagementService`: Group CRUD operations
 - `ConfigService`: Configuration management with precedence handling
 - `LoginBackoffStore`: Short-lived login limits during VO outages (memcache or database table)
+- `UsageStatsService` / `ClientClassifier`: Usage statistics (see below)
 - `GroupNameHarmonizer`: Group name normalization and special character handling
 
 **Controller Architecture:**
@@ -609,6 +610,24 @@ access this deployment does have (an admin-UI page here, or direct SQL/`occ`).
 Account Management") - a "Load Recent Entries" button (up to 500, newest first) and a "Download
 Full Log (.txt)" link (`AuditLogController::download()`, full log, oldest first, unbounded aside
 from retention).
+
+## Usage Statistics
+
+`UsageStatsService` counts active VO members per app, system and browser over 1, 7 and 30 days from
+`oc_authtoken` (read directly, no public API lists all tokens) plus each member's last login.
+`ClientClassifier` maps a token's name to those categories. `DailyStatsJob` checks hourly and saves
+one snapshot per UTC day in `user_vo_daily_stats` (day, metric, value) unless `enable_daily_stats`
+is `false`; rows are kept forever.
+
+- **Privacy:** only totals are stored or shown. Never add uids or raw client names.
+- **Periods are stored, not derivable:** distinct members over 30 days can't be computed from daily
+  counts, so a new period or category only has data from the day it is added.
+- **Renaming a metric** (`UsageStatsService::metricNames()`) drops its history from the CSV; add new
+  names instead.
+- **Accepted limits:** browser and system counts over 7 and 30 days are too low, because core
+  deletes browser sessions on logout or after `session_lifetime`/`remember_login_cookie_lifetime`;
+  hand-made or renamed app passwords count as "other"; iPads in desktop mode count as macOS;
+  background syncing counts as activity.
 
 ## API Integration
 
