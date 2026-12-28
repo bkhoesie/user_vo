@@ -472,6 +472,23 @@ class UserVOAuthTest extends TestCase {
 		$this->assertSame(['account_created', 'login_failed'], $this->auditEventTypes($uid));
 	}
 
+	/** NC core asks a second time with the URL-decoded password. */
+	public function testRejectedPasswordIsSentToVoOnlyOncePerRequest(): void {
+		$uid = self::UID_PREFIX . 'rejectedonce';
+		$auth = $this->authWithMockedApiClient(fn() => ['']);
+
+		$this->assertFalse($auth->checkPassword($uid, 'wrong'));
+		$this->assertFalse($auth->checkPassword($uid, 'wrong'));
+		$this->assertSame(1, $this->verifyLoginCalls);
+		$this->assertSame(['login_failed'], $this->auditEventTypes($uid));
+
+		// A password that really changes when decoded, or another name, is asked.
+		$this->assertFalse($auth->checkPassword($uid, 'wrong%20one'));
+		$this->assertFalse($auth->checkPassword($uid, 'wrong one'));
+		$this->assertFalse($auth->checkPassword($uid . '2', 'wrong one'));
+		$this->assertSame(4, $this->verifyLoginCalls);
+	}
+
 	public function testNumericVoIdIsAccepted(): void {
 		$uid = self::UID_PREFIX . 'intid';
 

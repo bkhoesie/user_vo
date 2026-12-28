@@ -654,6 +654,8 @@ During an outage:
   `allow_local_remote_servers` off (the default) NC resolves the host itself and reports a failed
   lookup as `LocalServerException` "No DNS record found"; that lookup runs outside the budget. Read
   timeouts and 5xx are not retried, so a wrong password never counts twice toward a VO lockout.
+- NC core calls the backend again with the URL-decoded password after a rejection. If it is the
+  same, `UserVOAuth` answers from memory (this request only), so VO counts a typo once.
 - VO unreachable (`VoApiUnreachableException`: the request never reached VO, the same failures
   that are retried; decided from cURL's `pretransfer_time`, since its messages differ between
   versions) sets a 60 s "VO down" flag; until it expires logins don't ask VO at all (NC

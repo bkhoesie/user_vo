@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   also on servers without a memory cache
 - The audit log now tells wrong credentials (`login_failed`) apart from VereinOnline being
   unavailable or answering unexpectedly (`login_vo_unavailable`, at most one entry per 15 minutes)
+- A wrong password is sent to VereinOnline, and logged, only once per login attempt
 
 ### Security
 - On PHP 8.2 and newer, the VereinOnline API token and password no longer end up in

@@ -60,6 +60,13 @@ class UserVOAuth extends Base {
     private AuditLogService $auditLogService;
     /** @var array|null Request-scoped memo for fetchAllGroups() - see that method. */
     private ?array $liveGroupsFetchMemo = null;
+    /**
+     * Last login name and password VO rejected, for this request only: NC asks
+     * again with the URL-decoded password, which must not count twice toward a
+     * VO lockout when it is the same.
+     * @var array{string, string}|null
+     */
+    private ?array $rejectedLogin = null;
     private ?LoginBackoffStore $loginCache = null;
     private ?\OCP\IRequest $request = null;
 
@@ -140,6 +147,10 @@ class UserVOAuth extends Base {
         if (!mb_check_encoding((string)$uid, 'UTF-8') || !mb_check_encoding((string)$password, 'UTF-8')) {
             // Can't be VO credentials, and can't be sent as JSON.
             $this->auditLogService->log('login_failed', mb_convert_encoding((string)$uid, 'UTF-8', 'UTF-8'), null, 'Login name or password is not valid UTF-8');
+            return false;
+        }
+
+        if ($this->rejectedLogin === [(string)$uid, (string)$password]) {
             return false;
         }
 
@@ -224,6 +235,7 @@ class UserVOAuth extends Base {
         }
 
         if ($rejected) {
+            $this->rejectedLogin = [(string)$uid, (string)$password];
             logger('user_vo')->info('VereinOnline rejected the credentials', ['uid' => $uid]);
             $this->auditLogService->log('login_failed', $uid, null, 'VereinOnline rejected the credentials');
             return false;
