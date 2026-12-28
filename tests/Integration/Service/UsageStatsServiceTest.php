@@ -183,8 +183,8 @@ class UsageStatsServiceTest extends TestCase {
 			static fn (string $line) => array_combine($header, explode(',', $line)),
 			array_slice($lines, -2)
 		);
-		$this->assertSame(['2100-01-02', '1', '1'], [$first['date'], $first['app_android_1d'], $first['app_android_7d']]);
-		$this->assertSame(['2100-01-03', '0', '1'], [$second['date'], $second['app_android_1d'], $second['app_android_7d']]);
+		$this->assertSame(['2100-01-01', '1', '1'], [$first['date'], $first['app_android_1d'], $first['app_android_7d']]);
+		$this->assertSame(['2100-01-02', '0', '1'], [$second['date'], $second['app_android_1d'], $second['app_android_7d']]);
 	}
 
 	public function testMetricMissingOnADayIsEmptyInTheCsv(): void {
@@ -221,7 +221,7 @@ class UsageStatsServiceTest extends TestCase {
 		$service = new UsageStatsService($this->connection, $this->config, $time, $classifier);
 		$this->assertFalse($service->recordDailyStats());
 		$this->assertFalse($this->connection->inTransaction());
-		$this->assertStringContainsString("\n2100-01-02,", $this->service->getDailyStatsAsCsv());
+		$this->assertStringContainsString("\n2100-01-01,", $this->service->getDailyStatsAsCsv());
 	}
 
 	public function testJobAndSettings(): void {
@@ -256,7 +256,7 @@ class UsageStatsServiceTest extends TestCase {
 
 		$this->service->recordDailyStats();
 		$download = $this->controller()->download();
-		$this->assertStringContainsString('2100-01-02,', $download->render());
+		$this->assertStringContainsString('2100-01-01,', $download->render());
 		$this->assertStringContainsString('.csv', $download->getHeaders()['Content-Disposition']);
 	}
 

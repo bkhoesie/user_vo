@@ -126,12 +126,13 @@ class UsageStatsService {
     }
 
     /**
-     * Saves today's (UTC) snapshot unless there is one already.
+     * Saves one snapshot per UTC day. It is dated the day before, because the
+     * first cron run after midnight counts the 24 hours leading up to it.
      *
      * @return bool whether a snapshot was saved
      */
     public function recordDailyStats(): bool {
-        $day = gmdate('Y-m-d', $this->time->getTime());
+        $day = gmdate('Y-m-d', $this->time->getTime() - 86400);
 
         $qb = $this->connection->getQueryBuilder();
         $qb->select('metric')

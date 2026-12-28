@@ -617,7 +617,8 @@ from retention).
 `oc_authtoken` (read directly, no public API lists all tokens) plus each member's last login.
 `ClientClassifier` maps a token's name to those categories. `DailyStatsJob` checks hourly and saves
 one snapshot per UTC day in `user_vo_daily_stats` (day, metric, value) unless `enable_daily_stats`
-is `false`; rows are kept forever.
+is `false`; rows are kept forever. The snapshot is taken on the first cron run after midnight UTC
+and dated the day before, which its 24-hour counts cover.
 
 - **Privacy:** only totals are stored or shown. Never add uids or raw client names.
 - **Periods are stored, not derivable:** distinct members over 30 days can't be computed from daily

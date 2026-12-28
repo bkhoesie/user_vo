@@ -67,7 +67,8 @@ class ClientClassifier {
             preg_match('/\b(?:Edge|Edg|EdgA|EdgiOS)\/|\bEd?g?…$/u', $name) === 1 => 'edge',
             preg_match('/\b(?:OPR|SamsungBrowser|Vivaldi|YaBrowser)\/|\b(?:O|OP|OPR|V|Vi|Viv)…$/u', $name) === 1 => 'other',
             preg_match('/\b(?:Firefox|FxiOS)\//', $name) === 1 => 'firefox',
-            preg_match('/\b(?:Chrome|CriOS)\//', $name) === 1 => 'chrome',
+            // Android in-app browsers put "Version/4.0" before a "Chrome/" that may be cut off.
+            preg_match('/\b(?:Chrome|CriOS)\/|Android.*AppleWebKit\//', $name) === 1 => 'chrome',
             preg_match('/\b(?:Version|Safari)\//', $name) === 1 => 'safari',
             default => 'other',
         };

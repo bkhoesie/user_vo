@@ -56,7 +56,7 @@ class Version1009Date20261228000000 extends SimpleMigrationStep {
 		$table->addColumn('stat_day', Types::STRING, [
 			'notnull' => true,
 			'length' => 10,
-			'comment' => 'YYYY-MM-DD, UTC',
+			'comment' => 'YYYY-MM-DD, the UTC day the snapshot covers',
 		]);
 		$table->addColumn('metric', Types::STRING, [
 			'notnull' => true,
