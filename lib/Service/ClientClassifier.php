@@ -39,7 +39,7 @@ class ClientClassifier {
             preg_match('/^Mozilla\/5\.0 \([^()]+\) Nextcloud[- ]Talk v|\((?:Nextcloud )?Talk(?:(?: Desktop Client)? - [^()]+)?\)?$/', $name) === 1 => 'talk',
             preg_match('/^Mozilla\/5\.0 \(Android[^()]*\) (?:Mobile )?(?:Nextcloud|ownCloud)-android|. \(Android\)$/i', $name) === 1 => 'android',
             preg_match('/^Mozilla\/5\.0 \(iOS\) (?:Nextcloud|ownCloud)-iOS|\(Nextcloud iOS\)$|^Nextcloud\/.* iOS [\d.]+\) Alamofire\//i', $name) === 1 => 'ios',
-            preg_match('/^DAV(?:x5|droid)(?:\/|$)|\bThunderbird\/|\b(?:accountsd|dataaccessd|remindd|CalendarAgent)\//', $name) === 1 => 'dav',
+            preg_match('/^DAV(?:x5|droid)(?:\/|$)|\bThunderbird\/|\b(?:accountsd|dataaccessd|remindd|CalendarAgent|AddressBookCore|Evolution|CalDavSynchronizer|vdirsyncer)\//', $name) === 1 => 'dav',
             preg_match('/^Mozilla\/5\.0 \(.*(?:Gecko\/|AppleWebKit\/)/', $name) === 1 => 'browser',
             // Nextcloud 33 and newer name logins by QR code themselves, in the member's
             // language ("QR-Code-Anmeldung"), so the phone app behind them is unknown.
@@ -51,9 +51,6 @@ class ClientClassifier {
     private function system(string $name, string $app): string {
         if ($app === 'android' || $app === 'ios') {
             return $app;
-        }
-        if ($app === 'other' || $app === 'qrcode') {
-            return 'unknown';
         }
         // The host name in front is chosen by the member ("Android-PC").
         if (preg_match('/\((?:Desktop Client|(?:Nextcloud )?Talk(?: Desktop Client)?) - ([^()]+)\)$/', $name, $matches) === 1) {
@@ -67,7 +64,7 @@ class ClientClassifier {
             preg_match('/iPhone|iPad|iPod|\(iOS\)|^iOS\//', $name) === 1 => 'ios',
             preg_match('/Android|^DAV(?:x5|droid)/', $name) === 1 => 'android',
             str_contains($name, 'Windows') => 'windows',
-            preg_match('/Macintosh|Mac ?OS/i', $name) === 1 => 'macos',
+            preg_match('/Macintosh|Mac[ +_]?OS/i', $name) === 1 => 'macos',
             str_contains($name, 'Linux') => 'linux',
             default => 'unknown',
         };

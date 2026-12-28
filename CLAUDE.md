@@ -632,8 +632,9 @@ and dated the day that just ended; its periods count back from midnight. If cron
     slightly low too, since `lastLogin` is the date of the login, not of the session's last use.
   - Members first active between midnight and the snapshot (normally minutes, at most 2 hours) count
     for the day before, because a token only has its latest activity.
-  - Hand-made or renamed app passwords count as "other", iPads in desktop mode as macOS, and
-    background syncing as activity.
+  - Hand-made or renamed app passwords, and clients `ClientClassifier` doesn't list, count as
+    "other" (their system is still read from the name if it says one). iPads in desktop mode count as
+    macOS, and background syncing counts as activity.
   - Logins by QR code (Nextcloud 33 and newer) don't name the app or system; `app_qrcode_*` counts
     them. Its name is translated, and a few languages (Turkish, Chinese) don't write "QR": "other".
   - Talk on phones doesn't name the system, so a phone not called iPhone or iPad counts as Android.

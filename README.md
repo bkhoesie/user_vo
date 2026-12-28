@@ -107,7 +107,7 @@ The **Usage Statistics** section shows how many VereinOnline members were active
 - An app syncing in the background counts as active.
 - Nextcloud deletes browser sessions on logout or after 1 to 15 days without use, so the real browser and system numbers are higher, mostly over 7 and 30 days. The overall number of active members also uses each member's last login, so it is closer, but it can still be slightly too low: a member who logs in on Monday, stays logged in and logs out on Friday counts as last active on Monday.
 - Phone apps connected with Nextcloud's QR code login are counted in a row of their own, because Nextcloud doesn't record which app or system it was.
-- App passwords created or renamed by hand have no recognizable name and count as "other".
+- App passwords created or renamed by hand, and less common apps, count as "other".
 
 ### Upgrading from v0.2.2
 

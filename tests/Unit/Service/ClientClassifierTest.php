@@ -45,6 +45,8 @@ class ClientClassifierTest extends TestCase {
 			['Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Thunderbird/128.5.0', 'dav', 'linux', null],
 			['iOS/17.5 (21F79) accountsd/1.0', 'dav', 'ios', null],
 			['macOS/14.5 (23F79) dataaccessd/1.0', 'dav', 'macos', null],
+			['macOS/14.5 (23F79) AddressBookCore/2609.500.91', 'dav', 'macos', null],
+			['Mac+OS+X/10.15.7 (19H2) CalendarAgent/930.5.1', 'dav', 'macos', null],
 			// Browsers
 			['Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0', 'browser', 'windows', 'firefox'],
 			['Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0', 'browser', 'android', 'firefox'],
@@ -66,7 +68,10 @@ class ClientClassifierTest extends TestCase {
 			['Přihlášení QR kódem', 'qrcode', 'unknown', null],
 			['QRコードログイン', 'qrcode', 'unknown', null],
 			// Anything else
-			['My Windows laptop', 'other', 'unknown', null],
+			['My Windows laptop', 'other', 'windows', null],
+			['Mozilla/5.0 (iOS) Nextcloud Notes/5.0.0', 'other', 'ios', null],
+			['Mozilla/5.0 (Windows) Nextcloud-Outlook v2.0.0', 'other', 'windows', null],
+			['My laptop', 'other', 'unknown', null],
 			['curl/8.5.0', 'other', 'unknown', null],
 			['unknown browser', 'other', 'unknown', null],
 			['', 'other', 'unknown', null],

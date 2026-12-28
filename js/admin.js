@@ -390,7 +390,7 @@ function renderUsageStats(stats, recorded) {
             ['talk', t('user_vo', 'Talk app')],
             ['dav', t('user_vo', 'Calendar/contacts (DAVx5, Thunderbird, ...)')],
             ['qrcode', t('user_vo', 'Phone app connected by QR code')],
-            ['other', t('user_vo', 'Other or renamed app password')],
+            ['other', t('user_vo', 'Other apps and renamed app passwords')],
         ]],
         [t('user_vo', 'System'), 'system_', [
             ['windows', 'Windows'],
