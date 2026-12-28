@@ -193,7 +193,7 @@ class UsageStatsServiceTest extends TestCase {
 		$this->member('teststats2');
 		$this->token('teststats2', self::DESKTOP, self::NOW - self::DAY - 1);
 
-		$this->now += 5 * 3600;
+		$this->now += 2 * 3600;
 		$this->assertTrue($this->service->recordDailyStats());
 
 		$lines = explode("\n", trim($this->service->getDailyStatsAsCsv()));
@@ -202,7 +202,7 @@ class UsageStatsServiceTest extends TestCase {
 	}
 
 	public function testNoSnapshotLongAfterMidnight(): void {
-		$this->now += 6 * 3600 + 1;
+		$this->now += 2 * 3600 + 1;
 		$this->assertFalse($this->service->recordDailyStats());
 		$this->assertStringNotContainsString("\n2100-", $this->service->getDailyStatsAsCsv());
 	}

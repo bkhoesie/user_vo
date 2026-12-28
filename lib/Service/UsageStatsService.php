@@ -23,8 +23,11 @@ use OCP\IDBConnection;
  */
 class UsageStatsService {
     private const PERIOD_DAYS = [1, 7, 30];
-    /** Later than this after midnight, activity of the new day would distort the snapshot. */
-    private const MAX_SNAPSHOT_DELAY = 6 * 3600;
+    /**
+     * Members first active between midnight and the snapshot count for the day
+     * before, since a token only has its latest activity. This limits that.
+     */
+    private const MAX_SNAPSHOT_DELAY = 2 * 3600;
 
     private IDBConnection $connection;
     private IConfig $config;

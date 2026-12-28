@@ -615,18 +615,19 @@ from retention).
 
 `UsageStatsService` counts active VO members per app, system and browser over 1, 7 and 30 days from
 `oc_authtoken` (read directly, no public API lists all tokens) plus each member's last login.
-`ClientClassifier` maps a token's name to those categories. `DailyStatsJob` checks hourly and saves
+`ClientClassifier` maps a token's name to those categories. `DailyStatsJob` checks every 15 minutes and saves
 one snapshot per UTC day in `user_vo_daily_stats` (day, metric, value) unless `enable_daily_stats`
 is `false`; rows are kept forever. The snapshot is taken on the first cron run after midnight UTC
 and dated the day that just ended; its periods count back from midnight. If cron doesn't run within
-6 hours, the day is skipped rather than saved with the new day's activity mixed in.
+2 hours, the day is skipped, because the new day's activity would distort it.
 
 - **Privacy:** only totals are stored or shown. Never add uids or raw client names.
 - **Periods are stored, not derivable:** distinct members over 30 days can't be computed from daily
   counts, so a new period or category only has data from the day it is added.
 - **Renaming a metric** (`UsageStatsService::metricNames()`) drops its history from the CSV; add new
   names instead.
-- **Accepted limits:** browser and system counts over 7 and 30 days are too low, because core
+- **Accepted limits:** members first active between midnight and the snapshot (normally minutes, at
+  most 2 hours) count for the day before, because a token only has its latest activity; browser and system counts over 7 and 30 days are too low, because core
   deletes browser sessions on logout or after `session_lifetime`/`remember_login_cookie_lifetime`;
   hand-made or renamed app passwords count as "other"; iPads in desktop mode count as macOS;
   background syncing counts as activity; Talk on phones doesn't name the system, so a

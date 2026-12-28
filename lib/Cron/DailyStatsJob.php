@@ -9,8 +9,8 @@ use OCA\UserVO\Service\ConfigService;
 use OCA\UserVO\Service\UsageStatsService;
 
 /**
- * Saves one usage snapshot per day (see UsageStatsService). Checks every hour
- * rather than every 24, so late cron runs can't drift past a whole day.
+ * Saves one usage snapshot per day (see UsageStatsService). Checks every 15
+ * minutes, because the snapshot should be taken soon after midnight UTC.
  */
 class DailyStatsJob extends TimedJob {
     private ConfigService $configService;
@@ -25,7 +25,7 @@ class DailyStatsJob extends TimedJob {
         $this->configService = $configService;
         $this->usageStatsService = $usageStatsService;
 
-        $this->setInterval(3600);
+        $this->setInterval(15 * 60);
     }
 
     protected function run($argument): void {
