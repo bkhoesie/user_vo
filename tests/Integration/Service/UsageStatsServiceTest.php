@@ -23,7 +23,7 @@ use Test\TestCase;
  * @group DB
  */
 class UsageStatsServiceTest extends TestCase {
-	private const NOW = 4102531200; // 2100-01-02 12:00 UTC
+	private const NOW = 4102531200; // 2100-01-02 00:00 UTC
 	private const DAY = 86400;
 	private const DESKTOP = 'Mozilla/5.0 (Windows) mirall/3.16.0 (Nextcloud, windows-10 ClientArchitecture: x86_64)';
 	private const ANDROID = 'Mozilla/5.0 (Android) Nextcloud-android/3.30.0';
@@ -167,7 +167,7 @@ class UsageStatsServiceTest extends TestCase {
 	public function testOneSnapshotPerDay(): void {
 		$days = $this->service->getRecordingStatus()['days'];
 		$this->member('teststats1');
-		$this->token('teststats1', self::ANDROID, self::NOW);
+		$this->token('teststats1', self::ANDROID, self::NOW - 1);
 
 		$this->assertTrue($this->service->recordDailyStats());
 		$this->now += 3600;
@@ -185,6 +185,26 @@ class UsageStatsServiceTest extends TestCase {
 		);
 		$this->assertSame(['2100-01-01', '1', '1'], [$first['date'], $first['app_android_1d'], $first['app_android_7d']]);
 		$this->assertSame(['2100-01-02', '0', '1'], [$second['date'], $second['app_android_1d'], $second['app_android_7d']]);
+	}
+
+	public function testSnapshotCoversTheWholeDayThatJustEnded(): void {
+		$this->member('teststats1');
+		$this->token('teststats1', self::ANDROID, self::NOW - self::DAY); // first second of that day
+		$this->member('teststats2');
+		$this->token('teststats2', self::DESKTOP, self::NOW - self::DAY - 1);
+
+		$this->now += 5 * 3600;
+		$this->assertTrue($this->service->recordDailyStats());
+
+		$lines = explode("\n", trim($this->service->getDailyStatsAsCsv()));
+		$row = array_combine(explode(',', $lines[0]), explode(',', end($lines)));
+		$this->assertSame(['2100-01-01', '1', '2'], [$row['date'], $row['active_1d'], $row['active_7d']]);
+	}
+
+	public function testNoSnapshotLongAfterMidnight(): void {
+		$this->now += 6 * 3600 + 1;
+		$this->assertFalse($this->service->recordDailyStats());
+		$this->assertStringNotContainsString("\n2100-", $this->service->getDailyStatsAsCsv());
 	}
 
 	public function testMetricMissingOnADayIsEmptyInTheCsv(): void {
@@ -246,6 +266,14 @@ class UsageStatsServiceTest extends TestCase {
 		$job = new DailyStatsJob($this->time(), new ConfigService($this->config), $this->service);
 		$job->start($this->createMock(IJobList::class));
 		$this->assertSame($before + 1, $this->service->getRecordingStatus()['days']);
+	}
+
+	/** /apps/user_vo/admin renders the settings page's template and needs its values. */
+	public function testAdminPageShowsTheSavedSettings(): void {
+		(new ConfigService($this->config))->set('enable_daily_stats', 'false');
+		$params = \OC::$server->get(\OCA\UserVO\Controller\AdminController::class)->index()->getParams();
+		$this->assertFalse($params['daily_stats_enabled']);
+		$this->assertArrayHasKey('nightly_sync', $params);
 	}
 
 	public function testEndpoints(): void {

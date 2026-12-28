@@ -103,7 +103,7 @@ Before users log in for the first time, administrators can search for and create
 
 The **Usage Statistics** section shows how many VereinOnline members were active in the last 24 hours, 7 days and 30 days, and which apps, operating systems and browsers they use. The numbers come from Nextcloud's own login data.
 
-- The same numbers are saved once per day (**enabled by default**, can be disabled) and can be downloaded as a CSV file with one row per day. They are taken shortly after midnight (UTC), and the date is the day that just ended. Only totals are saved, no names or device details.
+- The same numbers are saved once per day (**enabled by default**, can be disabled) and can be downloaded as a CSV file with one row per day. They are taken shortly after midnight (UTC), and the date is the day that just ended. A day is left out if Nextcloud's background jobs don't run within 6 hours after midnight, so set them to **Cron**, not AJAX. Only totals are saved, no names or device details.
 - An app syncing in the background counts as active.
 - Nextcloud deletes browser sessions on logout or after 1 to 15 days without use, so browser and system numbers over 7 and 30 days are too low. The overall number of active members is not affected.
 - App passwords created or renamed by hand have no recognizable name and count as "other".

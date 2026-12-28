@@ -23,6 +23,8 @@ use OCP\IDBConnection;
  */
 class UsageStatsService {
     private const PERIOD_DAYS = [1, 7, 30];
+    /** Later than this after midnight, activity of the new day would distort the snapshot. */
+    private const MAX_SNAPSHOT_DELAY = 6 * 3600;
 
     private IDBConnection $connection;
     private IConfig $config;
@@ -75,14 +77,21 @@ class UsageStatsService {
      * @return array<string, int> keyed by metricNames()
      */
     public function getCurrentStats(): array {
-        $now = $this->time->getTime();
+        return $this->countActiveSince($this->time->getTime());
+    }
+
+    /**
+     * @param int $end the periods count back from this Unix timestamp
+     * @return array<string, int> keyed by metricNames()
+     */
+    private function countActiveSince(int $end): array {
         $members = $this->members();
 
         /** @var array<string, array<string, true>> $seen metric => members */
         $seen = [];
-        $add = static function (string $member, int $lastActive, array $prefixes) use (&$seen, $now): void {
+        $add = static function (string $member, int $lastActive, array $prefixes) use (&$seen, $end): void {
             foreach (self::PERIOD_DAYS as $days) {
-                if ($lastActive > $now - $days * 86400) {
+                if ($lastActive >= $end - $days * 86400) {
                     foreach ($prefixes as $prefix) {
                         $seen[$prefix . '_' . $days . 'd'][$member] = true;
                     }
@@ -97,9 +106,9 @@ class UsageStatsService {
         $qb = $this->connection->getQueryBuilder();
         $qb->select('uid', 'name', 'last_activity')
             ->from('authtoken')
-            ->where($qb->expr()->gt(
+            ->where($qb->expr()->gte(
                 'last_activity',
-                $qb->createNamedParameter($now - max(self::PERIOD_DAYS) * 86400, IQueryBuilder::PARAM_INT)
+                $qb->createNamedParameter($end - max(self::PERIOD_DAYS) * 86400, IQueryBuilder::PARAM_INT)
             ));
         $result = $qb->executeQuery();
         while ($row = $result->fetch()) {
@@ -126,13 +135,19 @@ class UsageStatsService {
     }
 
     /**
-     * Saves one snapshot per UTC day. It is dated the day before, because the
-     * first cron run after midnight counts the 24 hours leading up to it.
+     * Saves the snapshot for the UTC day that just ended, unless there is one
+     * already or it's too late. Nextcloud only keeps each client's latest
+     * activity, so a missed day can't be made up for.
      *
      * @return bool whether a snapshot was saved
      */
     public function recordDailyStats(): bool {
-        $day = gmdate('Y-m-d', $this->time->getTime() - 86400);
+        $now = $this->time->getTime();
+        $midnight = $now - $now % 86400;
+        if ($now - $midnight > self::MAX_SNAPSHOT_DELAY) {
+            return false;
+        }
+        $day = gmdate('Y-m-d', $midnight - 86400);
 
         $qb = $this->connection->getQueryBuilder();
         $qb->select('metric')
@@ -146,7 +161,7 @@ class UsageStatsService {
             return false;
         }
 
-        $stats = $this->getCurrentStats();
+        $stats = $this->countActiveSince($midnight);
 
         // All or nothing: a partial day would never be completed.
         $this->connection->beginTransaction();
