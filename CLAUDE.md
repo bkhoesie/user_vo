@@ -644,7 +644,7 @@ matters because NC core re-checks the password stored in every app-password toke
 5 minutes (`Session::checkTokenCredentials()`) and marks the token invalid for good on `false`; an
 exception leaves it intact (WebDAV answers 503 with a generic message, clients retry). Same
 approach as core `user_ldap`. A fresh browser login for such a user while VO is down shows NC's
-"Internal Server Error" page and isn't throttled. Any other name gets `false` instead: it has no
+503 page with the message and isn't throttled. Any other name gets `false` instead: it has no
 tokens to keep, and NC's brute-force throttle must still count e.g. a wrong password for a local
 admin account, which NC also passes to this backend.
 
