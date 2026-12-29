@@ -17,7 +17,13 @@ const {
 
 describe('escapeHtml', () => {
     test('escapes HTML special characters', () => {
-        expect(escapeHtml('<script>alert("x")</script>')).toBe('&lt;script&gt;alert("x")&lt;/script&gt;');
+        expect(escapeHtml('<script>alert("x")</script>')).toBe('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;');
+    });
+
+    test('quotes cannot end an attribute', () => {
+        document.body.innerHTML = `<span title="${escapeHtml('Band "Big" \'x\' & <y>')}"></span>`;
+        expect(document.body.firstChild.title).toBe('Band "Big" \'x\' & <y>');
+        expect(document.body.firstChild.attributes).toHaveLength(1);
     });
 
     test('leaves plain text untouched', () => {

@@ -1,10 +1,10 @@
 // Admin interface JavaScript for user_vo plugin
 
-// Simple HTML escaping function
+// Escapes text for HTML, attribute values included
 function escapeHtml(text) {
     const div = document.createElement('div');
     div.textContent = text;
-    return div.innerHTML;
+    return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 /**
@@ -1847,7 +1847,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     if (data.results && data.results.length > 0) {
                         data.results.forEach(result => {
                             // Find the existing row for this user
-                            const existingCheckbox = userSyncList.querySelector(`.sync-user-checkbox[data-uid="${escapeHtml(result.uid)}"]`);
+                            const existingCheckbox = userSyncList.querySelector(`.sync-user-checkbox[data-uid="${CSS.escape(result.uid)}"]`);
                             if (existingCheckbox) {
                                 const existingRow = existingCheckbox.closest('tr');
 
