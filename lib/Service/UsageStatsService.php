@@ -13,8 +13,8 @@ use OCP\IDBConnection;
  * How many VO members use Nextcloud, and with which apps and systems.
  *
  * Reads Nextcloud's login tokens (oc_authtoken, read-only: there is no public
- * API to list all of them) and each member's last login. Only totals leave
- * this class or get stored, never names or client strings.
+ * API to list all of them) and each member's last login. Only totals get
+ * stored, never names or client strings.
  *
  * Every snapshot stores all periods, since members active in 30 days can't be
  * worked out from daily totals. Nextcloud deletes browser sessions on logout
@@ -59,6 +59,8 @@ class UsageStatsService {
         foreach (ClientClassifier::APPS as $app) {
             $prefixes[] = 'app_' . $app;
         }
+        // Active by last login only: the session, and with it the app, is gone.
+        $prefixes[] = 'app_unknown';
         foreach (ClientClassifier::SYSTEMS as $system) {
             $prefixes[] = 'system_' . $system;
         }
@@ -111,27 +113,18 @@ class UsageStatsService {
             }
         }
 
-        $qb = $this->connection->getQueryBuilder();
-        $qb->select('uid', 'name', 'type', 'last_activity')
-            ->from('authtoken')
-            ->where($qb->expr()->gte(
-                'last_activity',
-                $qb->createNamedParameter($end - max(self::PERIOD_DAYS) * 86400, IQueryBuilder::PARAM_INT)
-            ));
-        $result = $qb->executeQuery();
-        while ($row = $result->fetch()) {
-            $member = $members[(string)$row['uid']] ?? null;
-            if ($member === null || (int)$row['type'] === self::ONETIME_TOKEN) {
-                continue;
-            }
-            $client = $this->classifier->classify((string)$row['name']);
-            $prefixes = ['active', 'app_' . $client['app'], 'system_' . $client['system']];
+        foreach ($this->tokensSince($end - max(self::PERIOD_DAYS) * 86400, $members) as $token) {
+            $client = $this->classifier->classify($token['name']);
+            $prefixes = ['active', 'known', 'app_' . $client['app'], 'system_' . $client['system']];
             if ($client['browser'] !== null) {
                 $prefixes[] = 'browser_' . $client['browser'];
             }
-            $add($member, (int)$row['last_activity'], $prefixes);
+            $add($token['member'], $token['last_activity'], $prefixes);
         }
-        $result->closeCursor();
+
+        foreach (self::PERIOD_DAYS as $days) {
+            $seen['app_unknown_' . $days . 'd'] = array_diff_key($seen['active_' . $days . 'd'] ?? [], $seen['known_' . $days . 'd'] ?? []);
+        }
 
         $stats = [];
         foreach (self::metricNames() as $metric) {
@@ -140,6 +133,29 @@ class UsageStatsService {
         $stats['accounts'] = count(array_unique($members));
 
         return $stats;
+    }
+
+    /**
+     * The client names behind the 30-day numbers and how each is counted, to
+     * check the classification. Names are anonymized and say nothing about
+     * whose they are; those a member may have chosen are left out (name null).
+     *
+     * @return list<array{name: ?string, app: string, system: string, browser: ?string, logins: int}>
+     */
+    public function getClientNames(): array {
+        $clients = [];
+        $since = $this->time->getTime() - max(self::PERIOD_DAYS) * 86400;
+        foreach ($this->tokensSince($since, $this->members()) as $token) {
+            $client = ['name' => $this->classifier->anonymize($token['name'])] + $this->classifier->classify($token['name']);
+            $key = json_encode($client, JSON_INVALID_UTF8_SUBSTITUTE);
+            $clients[$key] ??= $client + ['logins' => 0];
+            $clients[$key]['logins']++;
+        }
+
+        $apps = array_flip(ClientClassifier::APPS);
+        usort($clients, static fn (array $a, array $b): int => [$apps[$a['app']], -$a['logins'], $a['name']] <=> [$apps[$b['app']], -$b['logins'], $b['name']]);
+
+        return $clients;
     }
 
     /**
@@ -186,7 +202,10 @@ class UsageStatsService {
             }
             $this->connection->commit();
         } catch (\Throwable $e) {
-            $this->connection->rollBack();
+            // A failed commit may have ended the transaction already.
+            if ($this->connection->inTransaction()) {
+                $this->connection->rollBack();
+            }
             if ($e instanceof DBException && $e->getReason() === DBException::REASON_UNIQUE_CONSTRAINT_VIOLATION) {
                 return false; // Another cron process saved the day first.
             }
@@ -243,6 +262,27 @@ class UsageStatsService {
         }
 
         return implode("\n", $lines) . "\n";
+    }
+
+    /**
+     * Members' login tokens used since a Unix timestamp.
+     *
+     * @param array<array-key, string> $members see members()
+     * @return iterable<array{member: string, name: string, last_activity: int}>
+     */
+    private function tokensSince(int $since, array $members): iterable {
+        $qb = $this->connection->getQueryBuilder();
+        $qb->select('uid', 'name', 'type', 'last_activity')
+            ->from('authtoken')
+            ->where($qb->expr()->gte('last_activity', $qb->createNamedParameter($since, IQueryBuilder::PARAM_INT)));
+        $result = $qb->executeQuery();
+        while ($row = $result->fetch()) {
+            $member = $members[(string)$row['uid']] ?? null;
+            if ($member !== null && (int)$row['type'] !== self::ONETIME_TOKEN) {
+                yield ['member' => $member, 'name' => (string)$row['name'], 'last_activity' => (int)$row['last_activity']];
+            }
+        }
+        $result->closeCursor();
     }
 
     /**

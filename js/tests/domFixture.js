@@ -28,7 +28,7 @@ const ELEMENT_IDS = [
     'enable-nightly-user-sync', 'expand-all-groups', 'full-resync', 'full-resync-status',
     'groups-list', 'groups-results',
     'groups-status', 'groups-summary', 'load-all-vo-groups', 'load-managed-groups',
-    'load-usage-stats',
+    'load-usage-stats', 'load-client-names', 'client-names-results',
     'nightly-sync-error', 'nightly-sync-error-container', 'nightly-sync-last-run',
     'nightly-sync-status-badge', 'nightly-sync-summary', 'scan-duplicates', 'scan-results',
     'search-vo-users-btn', 'search-vo-users-status', 'select-all-groups', 'select-all-sync-users',
@@ -47,7 +47,7 @@ const ELEMENT_IDS = [
 // a <div> is just an inert JS expando, not real form-control behavior.
 const BUTTON_ELEMENT_IDS = new Set([
     'full-resync', 'sync-all-users', 'sync-all-groups',
-    'sync-all-users-shortcut', 'sync-all-groups-shortcut', 'load-usage-stats',
+    'sync-all-users-shortcut', 'sync-all-groups-shortcut', 'load-usage-stats', 'load-client-names',
 ]);
 
 function buildFixtureHtml() {

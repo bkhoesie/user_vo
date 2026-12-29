@@ -43,6 +43,7 @@ return [
 
         // Usage Statistics (UsageStatsController)
         ['name' => 'usage_stats#current', 'url' => '/admin/usage-stats/current', 'verb' => 'GET'],
+        ['name' => 'usage_stats#clients', 'url' => '/admin/usage-stats/clients', 'verb' => 'GET'],
         ['name' => 'usage_stats#download', 'url' => '/admin/usage-stats/download', 'verb' => 'GET'],
         ['name' => 'usage_stats#saveSettings', 'url' => '/admin/usage-stats/settings', 'verb' => 'POST'],
 

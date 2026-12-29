@@ -455,10 +455,12 @@ style('user_vo', 'admin');
         </p>
         <p>
             <button id="load-usage-stats" class="button"><?php p($l->t('Show Current Usage')); ?></button>
+            <button id="load-client-names" class="button"><?php p($l->t('Show Client Names')); ?></button>
             <a id="download-daily-stats" class="button" href="#"><?php p($l->t('Download Daily Stats (.csv)')); ?></a>
         </p>
 
         <div id="usage-stats-results" style="display: none;"></div>
+        <div id="client-names-results" style="display: none;"></div>
     </div>
 
     <!-- Audit Log Section - collapsed by default: only useful when actively

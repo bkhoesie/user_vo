@@ -58,6 +58,21 @@ class UsageStatsController extends Controller {
 	}
 
 	/**
+	 * Anonymized client names of the last 30 days and how each is counted
+	 *
+	 * @NoCSRFRequired
+	 * @return JSONResponse
+	 */
+	public function clients(): JSONResponse {
+		try {
+			return new JSONResponse(['success' => true, 'clients' => $this->usageStatsService->getClientNames()]);
+		} catch (\Throwable $e) {
+			$this->logger->error('Failed to load client names', ['app' => 'user_vo', 'exception' => $e]);
+			return new JSONResponse(['success' => false, 'error' => 'Failed to load client names'], 500);
+		}
+	}
+
+	/**
 	 * Download all daily snapshots as CSV
 	 *
 	 * @NoCSRFRequired

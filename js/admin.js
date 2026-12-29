@@ -377,11 +377,9 @@ function renderAuditLogEntry(entry) {
         '</tr>';
 }
 
-// Helper function to render the usage statistics (flat metric => count map,
-// see UsageStatsService::metricNames()) as one table
-function renderUsageStats(stats, recorded, recordingEnabled) {
-    const periods = ['1d', '7d', '30d'];
-    const sections = [
+// Usage statistics categories: title, metric prefix and labels (see ClientClassifier)
+function usageStatsSections() {
+    return [
         [t('user_vo', 'App'), 'app_', [
             ['browser', t('user_vo', 'Browser')],
             ['desktop', t('user_vo', 'Desktop client')],
@@ -391,6 +389,7 @@ function renderUsageStats(stats, recorded, recordingEnabled) {
             ['dav', t('user_vo', 'Calendar/contacts (DAVx5, Thunderbird, ...)')],
             ['qrcode', t('user_vo', 'Phone app connected by QR code')],
             ['other', t('user_vo', 'Other apps and renamed app passwords')],
+            ['unknown', t('user_vo', 'Unknown (already logged out)')],
         ]],
         [t('user_vo', 'System'), 'system_', [
             ['windows', 'Windows'],
@@ -408,6 +407,13 @@ function renderUsageStats(stats, recorded, recordingEnabled) {
             ['other', t('user_vo', 'Other')],
         ]],
     ];
+}
+
+// Helper function to render the usage statistics (flat metric => count map,
+// see UsageStatsService::metricNames()) as one table
+function renderUsageStats(stats, recorded, recordingEnabled) {
+    const periods = ['1d', '7d', '30d'];
+    const sections = usageStatsSections();
     const row = (label, key) => '<tr><td>' + escapeHtml(label) + '</td>' +
         periods.map(period => '<td>' + escapeHtml(String(stats[key + '_' + period])) + '</td>').join('') + '</tr>';
 
@@ -433,6 +439,27 @@ function renderUsageStats(stats, recorded, recordingEnabled) {
     return html;
 }
 
+// Helper function to render the client names and how each is counted
+function renderClientNames(clients) {
+    const labels = {};
+    usageStatsSections().forEach(([, prefix, entries]) => entries.forEach(([key, label]) => {
+        labels[prefix + key] = label;
+    }));
+    const rows = clients.map(client => '<tr>' +
+        '<td>' + (client.name === null
+            ? '<em>' + escapeHtml(t('user_vo', 'Named by the member (not shown)')) + '</em>'
+            : escapeHtml(client.name)) + '</td>' +
+        '<td>' + escapeHtml(labels['app_' + client.app] + (client.browser ? ': ' + labels['browser_' + client.browser] : '')) + '</td>' +
+        '<td>' + escapeHtml(labels['system_' + client.system]) + '</td>' +
+        '<td>' + escapeHtml(String(client.logins)) + '</td></tr>').join('');
+
+    return '<p>' + escapeHtml(t('user_vo', 'Clients used in the last 30 days and how they are counted. Device names, phone models and version numbers are removed, and nothing here is saved.')) + '</p>' +
+        '<table class="vo-groups-table"><thead><tr>' +
+        [t('user_vo', 'Client name'), t('user_vo', 'Counted as'), t('user_vo', 'System'), t('user_vo', 'Logins')]
+            .map(label => '<th>' + escapeHtml(label) + '</th>').join('') +
+        '</tr></thead><tbody>' + rows + '</tbody></table>';
+}
+
 // Exposed for Jest (Node's `module` global is undefined in the browser, so this is a no-op there)
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
@@ -449,6 +476,7 @@ if (typeof module !== 'undefined' && module.exports) {
         sortGroupsHierarchically,
         renderAuditLogEntry,
         renderUsageStats,
+        renderClientNames,
     };
 }
 
@@ -2758,12 +2786,56 @@ document.addEventListener('DOMContentLoaded', function() {
 
     const loadUsageStatsButton = document.getElementById('load-usage-stats');
     const usageStatsResults = document.getElementById('usage-stats-results');
-    if (loadUsageStatsButton) {
-        loadUsageStatsButton.addEventListener('click', function() {
-            loadUsageStatsButton.disabled = true;
-            loadUsageStatsButton.textContent = t('user_vo', 'Loading...');
+    let usageStatsRequest = 0;
 
-            fetch(OC.generateUrl('/apps/user_vo/admin/usage-stats/current'), {
+    function loadUsageStats() {
+        // Only the latest answer counts: an older one may still show the previous setting.
+        const request = ++usageStatsRequest;
+        loadUsageStatsButton.disabled = true;
+        loadUsageStatsButton.textContent = t('user_vo', 'Loading...');
+
+        fetch(OC.generateUrl('/apps/user_vo/admin/usage-stats/current'), {
+            method: 'GET',
+            headers: {
+                'Content-Type': 'application/json',
+                'requesttoken': OC.requestToken
+            }
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (request !== usageStatsRequest) {
+                return;
+            }
+            if (data.success) {
+                usageStatsResults.innerHTML = renderUsageStats(data.stats, data.recorded, data.recording_enabled);
+                usageStatsResults.style.display = 'block';
+            } else {
+                OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + (data.error || data.message || 'Unknown error'), { type: 'error' });
+            }
+        })
+        .catch(error => {
+            OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + error, { type: 'error' });
+        })
+        .finally(() => {
+            if (request === usageStatsRequest) {
+                loadUsageStatsButton.disabled = false;
+                loadUsageStatsButton.textContent = t('user_vo', 'Show Current Usage');
+            }
+        });
+    }
+
+    if (loadUsageStatsButton) {
+        loadUsageStatsButton.addEventListener('click', loadUsageStats);
+    }
+
+    const loadClientNamesButton = document.getElementById('load-client-names');
+    const clientNamesResults = document.getElementById('client-names-results');
+    if (loadClientNamesButton) {
+        loadClientNamesButton.addEventListener('click', function() {
+            loadClientNamesButton.disabled = true;
+            loadClientNamesButton.textContent = t('user_vo', 'Loading...');
+
+            fetch(OC.generateUrl('/apps/user_vo/admin/usage-stats/clients'), {
                 method: 'GET',
                 headers: {
                     'Content-Type': 'application/json',
@@ -2773,8 +2845,8 @@ document.addEventListener('DOMContentLoaded', function() {
             .then(response => response.json())
             .then(data => {
                 if (data.success) {
-                    usageStatsResults.innerHTML = renderUsageStats(data.stats, data.recorded, data.recording_enabled);
-                    usageStatsResults.style.display = 'block';
+                    clientNamesResults.innerHTML = renderClientNames(data.clients);
+                    clientNamesResults.style.display = 'block';
                 } else {
                     OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + (data.error || data.message || 'Unknown error'), { type: 'error' });
                 }
@@ -2783,8 +2855,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + error, { type: 'error' });
             })
             .finally(() => {
-                loadUsageStatsButton.disabled = false;
-                loadUsageStatsButton.textContent = t('user_vo', 'Show Current Usage');
+                loadClientNamesButton.disabled = false;
+                loadClientNamesButton.textContent = t('user_vo', 'Show Client Names');
             });
         });
     }
@@ -2812,8 +2884,8 @@ document.addEventListener('DOMContentLoaded', function() {
             .then(data => {
                 if (data.success) {
                     OC.Notification.showTemporary(t('user_vo', 'Daily stats setting saved'));
-                    if (usageStatsResults && usageStatsResults.style.display === 'block') {
-                        loadUsageStatsButton.click();
+                    if (usageStatsResults.style.display === 'block' || loadUsageStatsButton.disabled) {
+                        loadUsageStats();
                     }
                 } else {
                     failed(data.error || data.message || 'Unknown error');

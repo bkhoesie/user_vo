@@ -69,6 +69,10 @@ class ClientClassifierTest extends TestCase {
 			['Mozilla/5.0 (Linux; Android 13; ' . str_repeat('x', 42) . '; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.39 Mobile Safari/537.36', 'browser', 'android', 'chrome'],
 			['Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 'browser', 'linux', 'chrome'],
 			['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15 Ddg/18.1', 'browser', 'macos', 'other'],
+			['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/70.0.3538.102 Safari/537.36 Edge/18.19042', 'browser', 'windows', 'edge'],
+			['Microsoft-WebDAV-MiniRedir/10.0.19045', 'other', 'windows', null],
+			['Microsoft Outlook Kalender', 'other', 'unknown', null],
+			['DAVx⁵', 'dav', 'android', null],
 			// Named by Nextcloud
 			['QR Code login', 'qrcode', 'unknown', null],
 			['QR-Code-Anmeldung', 'qrcode', 'unknown', null],
@@ -101,6 +105,36 @@ class ClientClassifierTest extends TestCase {
 			if ($browser !== null) {
 				$this->assertContains($browser, ClientClassifier::BROWSERS);
 			}
+		}
+	}
+
+	public function testAnonymizedNamesHaveNoDeviceNames(): void {
+		$cases = [
+			'Max-PC (Desktop Client - Windows)' => '… (Desktop Client - Windows)',
+			'my-pc (Talk Desktop Client - Windows)' => '… (Talk Desktop Client - Windows)',
+			'iPhone von Max (Nextcloud iOS)' => '… (Nextcloud iOS)',
+			'iPhone von Max (Nextcloud Talk' => '… (Nextcloud Talk',
+			'Samsung SM-G991B (Android)' => '… (Android)',
+			'Mozilla/5.0 (Android) Nextcloud-android/3.30.0' => 'Mozilla/5.0 (Android) Nextcloud-android/x',
+			'DAVx5/4.4.5-ose (at.bitfire.davdroid)' => 'DAVx5/x-ose (at.bitfire.davdroid)',
+			'NewClient/1.2.3 (Something)' => 'NewClient/x (Something)',
+			'Mozilla/5.0 (Linux; Android 13; SM-G991B Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko)'
+				=> 'Mozilla/x (Linux; Android 13; …) AppleWebKit/x (KHTML, like Gecko)',
+			'Mozilla/5.0 (Linux; U; Android 9; de-de; Redmi Note 7 Build/PKQ1) AppleWebKit/537.36'
+				=> 'Mozilla/x (Linux; U; Android 9; …) AppleWebKit/x',
+			'QR-Code-Anmeldung' => 'QR Code login',
+			// May have been typed by the member
+			'Max' => null,
+			'Handy (Max Muster)' => null,
+			'iPhone von Max' => null,
+			'Max QR (privat)' => 'QR Code login',
+			'' => null,
+		];
+
+		$classifier = new ClientClassifier();
+		foreach ($cases as $name => $expected) {
+			$expected = $expected === null ? null : str_replace('Mozilla/5.0', 'Mozilla/x', $expected);
+			$this->assertSame($expected, $classifier->anonymize(self::stored($name)), $name);
 		}
 	}
 }

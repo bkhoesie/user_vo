@@ -172,6 +172,7 @@ test_endpoint "GET" "/admin/preview-vo-users" "200" ".success == true" "Preview 
 echo ""
 echo -e "${BLUE}Usage Stats Endpoints:${NC}"
 test_endpoint "GET" "/admin/usage-stats/current" "200" ".success == true" "Get current usage stats"
+test_endpoint "GET" "/admin/usage-stats/clients" "200" ".success == true" "Get client names"
 
 # User Account Controller Endpoints
 echo ""

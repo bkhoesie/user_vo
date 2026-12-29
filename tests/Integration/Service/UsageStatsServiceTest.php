@@ -136,10 +136,34 @@ class UsageStatsServiceTest extends TestCase {
 		$this->assertSame([], $this->nonZero());
 	}
 
+	public function testClientNamesAreGroupedAndAnonymous(): void {
+		$this->member('teststats1');
+		$this->token('teststats1', 'Max-PC (Desktop Client - Windows)', self::NOW);
+		$this->token('teststats1', 'Eva-PC (Desktop Client - Windows)', self::NOW);
+		$this->token('teststats1', 'Handy von Max', self::NOW);
+		$this->token('teststats1', self::ANDROID, self::NOW - 31 * self::DAY);
+		$this->token('teststats_local', self::ANDROID, self::NOW);
+
+		$this->assertSame([
+			['name' => '… (Desktop Client - Windows)', 'app' => 'desktop', 'system' => 'windows', 'browser' => null, 'logins' => 2],
+			['name' => null, 'app' => 'other', 'system' => 'unknown', 'browser' => null, 'logins' => 1],
+		], $this->service->getClientNames());
+		$this->assertCount(2, $this->controller()->clients()->getData()['clients']);
+	}
+
 	public function testLastLoginCountsWhenTheSessionIsGone(): void {
 		$this->member('teststats1');
 		$this->config->setUserValue('teststats1', 'login', 'lastLogin', (string)(self::NOW - 5 * self::DAY));
-		$this->assertEquals(['active_7d' => 1, 'active_30d' => 1], $this->nonZero());
+		$this->assertEquals([
+			'active_7d' => 1, 'active_30d' => 1,
+			'app_unknown_7d' => 1, 'app_unknown_30d' => 1,
+		], $this->nonZero());
+
+		// An app used within the period makes the member known there.
+		$this->token('teststats1', self::ANDROID, self::NOW - 20 * self::DAY);
+		$stats = $this->nonZero();
+		$this->assertSame(1, $stats['app_unknown_7d']);
+		$this->assertArrayNotHasKey('app_unknown_30d', $stats);
 	}
 
 	public function testAccountsDifferingInCaseAreOneMember(): void {

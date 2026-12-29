@@ -290,7 +290,7 @@ Covers the functions in `js/admin.js` that don't depend on closure-captured DOM 
 `renderExposeCheckbox`, `renderGroups`, `renderCreationDate`, `generateSyncSummaryHTML`,
 `generatePhotoErrorsHTML`, `renderGroupStatusBadge`, `renderGroupActions`,
 `addPlaceholdersForMissingParents`, `sortGroupsHierarchically`, `renderAuditLogEntry`,
-`renderUsageStats`, plus
+`renderUsageStats`, `renderClientNames`, plus
 `escapeHtml`/`formatDateTime`. Most of `admin.js` is still nested inside a single `DOMContentLoaded` closure
 and isn't reachable for unit testing - only functions with no closure-captured state get hoisted
 to module scope for this. `js/tests/setup.js` stubs the Nextcloud-provided `t()` and `moment`
@@ -626,7 +626,9 @@ is `false`; rows are kept forever. The snapshot is taken on the first cron run a
 and dated the day that just ended; its periods count back from midnight. If cron doesn't run within
 2 hours, the day is skipped, because the new day's activity would distort it.
 
-- **Privacy:** only totals are stored or shown. Never add uids or raw client names.
+- **Privacy:** only totals are stored. The "Show Client Names" list shows names only after
+  `ClientClassifier::anonymize()`, never with a uid; a name a member may have typed is not shown.
+  Never add uids or raw client names.
 - **Periods are stored, not derivable:** distinct members over 30 days can't be computed from daily
   counts, so a new period or category only has data from the day it is added.
 - **Renaming a metric** (`UsageStatsService::metricNames()`) drops its history from the CSV; add new
@@ -635,6 +637,7 @@ and dated the day that just ended; its periods count back from midnight. If cron
   - Browser and system counts are too low for every period: core deletes browser sessions on logout
     or after `session_lifetime`/`remember_login_cookie_lifetime`. The overall active counts can be
     slightly low too, since `lastLogin` is the date of the login, not of the session's last use.
+    `app_unknown_*` counts members active by last login only; they have no system or browser row.
   - Members first active between midnight and the snapshot (normally minutes, at most 2 hours) count
     for the day before, because a token only has its latest activity.
   - Hand-made or renamed app passwords, and clients `ClientClassifier` doesn't list, count as
