@@ -71,6 +71,12 @@ class ClientClassifierTest extends TestCase {
 			['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15 Ddg/18.1', 'browser', 'macos', 'other'],
 			['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/70.0.3538.102 Safari/537.36 Edge/18.19042', 'browser', 'windows', 'edge'],
 			['Microsoft-WebDAV-MiniRedir/10.0.19045', 'other', 'windows', null],
+			['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1.1 Safari/605.1.15 Ddg/18.1.1', 'browser', 'macos', 'other'],
+			['Mozilla/5.0 (Linux; HarmonyOS; LIO-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/99.0 Mobile Safari/537.36', 'browser', 'android', 'chrome'],
+			['WebDAVFS/3.0.0 (03008000) Darwin/23.5.0 (x86_64)', 'other', 'macos', null],
+			['Mein Mac', 'other', 'macos', null],
+			['Klimacomputer', 'other', 'unknown', null],
+			['Tripod-PC', 'other', 'unknown', null],
 			['Microsoft Outlook Kalender', 'other', 'unknown', null],
 			['DAVx⁵', 'dav', 'android', null],
 			['Mozilla/5.0 (iPad; CPU OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 DuckDuckGo/7 Safari/605.1.15', 'browser', 'ios', 'other'],
@@ -99,7 +105,7 @@ class ClientClassifierTest extends TestCase {
 		foreach ($cases as [$name, $app, $system, $browser]) {
 			$this->assertSame(
 				['app' => $app, 'system' => $system, 'browser' => $browser],
-				$classifier->classify(self::stored($name)),
+				$classifier->classify(self::stored($name), $app === 'browser'),
 				self::stored($name)
 			);
 			$this->assertContains($app, ClientClassifier::APPS);
@@ -123,8 +129,9 @@ class ClientClassifierTest extends TestCase {
 			'Mozilla/5.0 (iOS) Nextcloud Notes/5.0.0' => 'Nextcloud Notes',
 			'Mozilla/5.0 (Windows) mirall/3.13.2stable-Win64 (build 20240723) (Nextcloud, windows-10.0.19045)' => 'mirall',
 			'Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:109.0) Gecko/20100101 Firefox/115.0' => 'Gecko Firefox',
-			'Mozilla/5.0 (Linux; Android 11; moto g(9) plus Build/RPA31.Q2-58-17; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.39' => 'AppleWebKit Version',
-			'Mozilla/5.0 (Linux; HarmonyOS; LIO-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/99.0 Mobile Safari/537.36' => 'AppleWebKit Chrome Mobile Safari',
+			'Mozilla/5.0 (Linux; Android 11; moto g(9) plus Build/RPA31.Q2-58-17; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.39' => 'AppleWebKit',
+			'Mozilla/5.0 (Linux; HarmonyOS; LIO-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/99.0 Mobile Safari/537.36' => 'AppleWebKit Chrome Safari',
+			'Mozilla/5.0 (x) Eva Meier' => null,
 			'Mozilla/5.0 (Linux; Android 13; ' . str_repeat('SM-G991B ', 15) => null,
 			'DAVx5/4.4.5-ose (at.bitfire.davdroid)' => 'DAVx5',
 			'iOS/17.5 (21F79) accountsd/1.0' => 'iOS accountsd',

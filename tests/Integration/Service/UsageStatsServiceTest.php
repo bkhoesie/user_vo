@@ -84,7 +84,8 @@ class UsageStatsServiceTest extends TestCase {
 		])->executeStatement();
 	}
 
-	private function token(string $uid, string $name, int $lastActivity, int $type = 1): void {
+	private function token(string $uid, string $name, int $lastActivity, ?int $type = null): void {
+		$type ??= $name === self::FIREFOX ? 0 : 1; // browser session or app password
 		$qb = $this->connection->getQueryBuilder();
 		$qb->insert('authtoken')->values([
 			'uid' => $qb->createNamedParameter($uid),
@@ -123,6 +124,15 @@ class UsageStatsServiceTest extends TestCase {
 			'system_android_30d' => 1,
 			'browser_firefox_7d' => 1, 'browser_firefox_30d' => 1,
 		], $this->nonZero());
+	}
+
+	public function testAppPasswordNamedLikeABrowserIsAnApp(): void {
+		$this->member('teststats1');
+		$this->token('teststats1', self::FIREFOX, self::NOW, 1);
+		$stats = $this->nonZero();
+		$this->assertSame(1, $stats['app_other_1d']);
+		$this->assertArrayNotHasKey('app_browser_1d', $stats);
+		$this->assertArrayNotHasKey('browser_firefox_1d', $stats);
 	}
 
 	public function testOnlyVoAccountsCount(): void {
@@ -265,11 +275,11 @@ class UsageStatsServiceTest extends TestCase {
 			public function __construct(UsageStatsService $other) {
 				$this->other = $other;
 			}
-			public function classify(string $name): array {
+			public function classify(string $name, bool $session): array {
 				$other = $this->other;
 				$this->other = null;
 				$other?->recordDailyStats();
-				return parent::classify($name);
+				return parent::classify($name, $session);
 			}
 		};
 		$this->member('teststats1');

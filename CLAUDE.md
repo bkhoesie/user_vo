@@ -621,8 +621,8 @@ from retention).
 `UsageStatsService` counts active VO members per app, system and browser over 1, 7 and 30 days from
 `oc_authtoken` (read directly, no public API lists all tokens) plus each member's last login.
 `ClientClassifier` maps a token's name to those categories. `DailyStatsJob` checks every 15 minutes and saves
-one snapshot per UTC day in `user_vo_daily_stats` (day, metric, value) unless `enable_daily_stats`
-is `false`; rows are kept forever. The snapshot is taken shortly after midnight UTC (up to about
+one snapshot per UTC day in `user_vo_daily_stats` (day, metric, value) while `enable_daily_stats`
+is `true` (the default; any other value, `1` too, turns it off); rows are kept forever. The snapshot is taken shortly after midnight UTC (up to about
 20 minutes with cron every 5) and dated the day that just ended; its periods count back from midnight. If cron doesn't run within
 2 hours, the day is skipped, because the new day's activity would distort it.
 
@@ -653,6 +653,7 @@ is `false`; rows are kept forever. The snapshot is taken shortly after midnight 
     for up to 30 days.
   - When core cuts off the end of a long name, Edge and Opera on Android can count as Chrome, and
     DuckDuckGo on iPhones as Safari.
+  - A local account with the same uid as a leftover `user_vo` row counts as a member.
   - Hand-made app passwords with a word starting with "QR" count as QR code logins, and tokens core
     creates for webhooks count as activity of the user they belong to.
   - Talk on phones doesn't name the system, so a phone not called iPhone or iPad counts as Android.

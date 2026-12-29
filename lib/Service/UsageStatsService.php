@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace OCA\UserVO\Service;
 
 use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\Authentication\Token\IToken;
 use OCP\DB\Exception as DBException;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IConfig;
@@ -114,7 +115,7 @@ class UsageStatsService {
         }
 
         foreach ($this->tokensSince($end - max(self::PERIOD_DAYS) * 86400, $members) as $token) {
-            $client = $this->classifier->classify($token['name']);
+            $client = $this->classifier->classify($token['name'], $token['session']);
             $prefixes = ['active', 'known', 'app_' . $client['app'], 'system_' . $client['system']];
             if ($client['browser'] !== null) {
                 $prefixes[] = 'browser_' . $client['browser'];
@@ -148,7 +149,7 @@ class UsageStatsService {
         $clients = [];
         $since = $this->time->getTime() - max(self::PERIOD_DAYS) * 86400;
         foreach ($this->tokensSince($since, $this->members()) as $token) {
-            $client = ['name' => $this->classifier->anonymize($token['name'])] + $this->classifier->classify($token['name']);
+            $client = ['name' => $this->classifier->anonymize($token['name'])] + $this->classifier->classify($token['name'], $token['session']);
             $key = json_encode($client, JSON_INVALID_UTF8_SUBSTITUTE);
             $clients[$key] ??= $client + ['logins' => 0];
             $clients[$key]['logins']++;
@@ -270,7 +271,7 @@ class UsageStatsService {
      * Members' login tokens used since a Unix timestamp.
      *
      * @param array<array-key, string> $members see members()
-     * @return iterable<array{member: string, name: string, last_activity: int}>
+     * @return iterable<array{member: string, name: string, session: bool, last_activity: int}>
      */
     private function tokensSince(int $since, array $members): iterable {
         $qb = $this->connection->getQueryBuilder();
@@ -281,7 +282,7 @@ class UsageStatsService {
         while ($row = $result->fetch()) {
             $member = $members[(string)$row['uid']] ?? null;
             if ($member !== null && (int)$row['type'] !== self::ONETIME_TOKEN) {
-                yield ['member' => $member, 'name' => (string)$row['name'], 'last_activity' => (int)$row['last_activity']];
+                yield ['member' => $member, 'name' => (string)$row['name'], 'session' => (int)$row['type'] === IToken::TEMPORARY_TOKEN, 'last_activity' => (int)$row['last_activity']];
             }
         }
         $result->closeCursor();

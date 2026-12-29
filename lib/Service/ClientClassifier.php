@@ -16,10 +16,15 @@ class ClientClassifier {
     public const BROWSERS = ['firefox', 'chrome', 'edge', 'safari', 'other'];
 
     /**
+     * @param bool $session a browser session, not an app password: an app that logs
+     *                      in through a web view is named like a browser
      * @return array{app: string, system: string, browser: ?string} browser is null unless app is 'browser'
      */
-    public function classify(string $name): array {
+    public function classify(string $name, bool $session): array {
         $app = $this->app($name);
+        if ($app === 'browser' && !$session) {
+            $app = 'other';
+        }
 
         return [
             'app' => $app,
@@ -51,15 +56,16 @@ class ClientClassifier {
         // The brackets of a User-Agent hold the system, phone model and build.
         $programs = (string)preg_replace(['/\((?:[^()]++|(?R))*+\)/', '/\(.*$/'], ' ', $name);
         if (str_starts_with($name, 'Mozilla/5.0 (')) {
-            $programs = (string)preg_replace(['/^Mozilla/', '/\/\S*/', '/ v?\d\S*/'], '', $programs);
+            $pattern = '/ ((?:Nextcloud )?[a-z][\w+.-]*)(?:\/| v)\d/i';
         } elseif (preg_match('/^(?:Microsoft |eM )?[\w+.-]+\/v?\d+\.\d/', $name) === 1) {
-            preg_match_all('/(?<!\S)((?:Microsoft |eM )?[\w+.-]+)\/v?\d+\.\d/', $programs, $matches);
-            $programs = implode(' ', $matches[1]);
+            $pattern = '/(?<!\S)((?:Microsoft |eM )?[\w+.-]+)\/v?\d+\.\d/';
         } else {
             return null;
         }
 
-        return trim((string)preg_replace('/\s+/', ' ', $programs)) ?: null;
+        preg_match_all($pattern, $programs, $matches);
+
+        return implode(' ', $matches[1]) ?: null;
     }
 
     /**
@@ -96,10 +102,10 @@ class ClientClassifier {
         }
 
         return match (true) {
-            preg_match('/iPhone|iPad|iPod|\(iOS\)|^iOS\//i', $name) === 1 => 'ios',
-            preg_match('/Android|^DAV(?:x5|x⁵|droid)/iu', $name) === 1 => 'android',
+            preg_match('/\b(?:iPhone|iPad|iPod)|\(iOS\)|^iOS\//i', $name) === 1 => 'ios',
+            preg_match('/Android|HarmonyOS|^DAV(?:x5|x⁵|droid)/iu', $name) === 1 => 'android',
             preg_match('/Windows|^CalDavSynchronizer\/|^Microsoft(?:-WebDAV| Office)/i', $name) === 1 => 'windows',
-            preg_match('/Macintosh|MacBook|iMac|Mac[ +_]?OS/i', $name) === 1 => 'macos',
+            preg_match('/\b(?:Macintosh|MacBook|iMac|Mac)\b|Mac[ +_]?OS|^WebDAVFS\//i', $name) === 1 => 'macos',
             preg_match('/Linux|^Evolution\//i', $name) === 1 || preg_match('/\bCrOS\b/', $name) === 1 => 'linux',
             default => 'unknown',
         };
@@ -108,7 +114,7 @@ class ClientClassifier {
     private function browser(string $name): string {
         return match (true) {
             preg_match('/\b(?:Edge|Edg|EdgA|EdgiOS)\/|\bE(?:d(?:ge?A?)?)?…$/u', $name) === 1 => 'edge',
-            preg_match('/\b(?:OPR|SamsungBrowser|Vivaldi|YaBrowser|DuckDuckGo|Ddg)\/|Safari\/[\d.]+ (?:O(?:PR?)?|V[ivald]*)…$|\bDu[uckDGo]*…$/u', $name) === 1 => 'other',
+            preg_match('/\b(?:OPR|SamsungBrowser|Vivaldi|YaBrowser|DuckDuckGo|Ddg)\/|Safari\/[\d.]+ (?:O(?:PR?)?|V[ivald]*)…$|\bDu[uckDGo]*…$|Macintosh.*Version\/[\d.]+ Safari\/[\d.]+ D?d?g?…$/u', $name) === 1 => 'other',
             preg_match('/\b(?:Firefox|FxiOS)\//', $name) === 1 => 'firefox',
             // Android in-app browsers put "Version/4.0" before a "Chrome/" that may be cut off.
             preg_match('/\b(?:Chrome|CriOS)\/|Android.*AppleWebKit\//', $name) === 1 => 'chrome',
