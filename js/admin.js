@@ -1,10 +1,10 @@
 // Admin interface JavaScript for user_vo plugin
 
-// Simple HTML escaping function
+// Escapes text for HTML, attribute values included
 function escapeHtml(text) {
     const div = document.createElement('div');
     div.textContent = text;
-    return div.innerHTML;
+    return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 /**
@@ -463,6 +463,145 @@ function renderClientNames(clients) {
         '</tr></thead><tbody>' + rows + '</tbody></table>';
 }
 
+/**
+ * Buttons that each load and show a table. One table is visible at a time, the
+ * button of the visible one is highlighted, and clicking it again hides it.
+ * To reload after a change use refresh(), not button.click(), which would hide it.
+ *
+ * @param {Object<string, {button, results, url, render, status}>} views results may be
+ *   shared; status (optional) is shown in statusElement while loading
+ * @param {{statusElement, onHide}} options
+ */
+function createViewSwitcher(views, { statusElement = null, onHide = null } = {}) {
+    const entries = Object.entries(views);
+    const labels = Object.fromEntries(entries.map(([name, view]) => [name, view.button.textContent]));
+    let shown = null;
+    let loading = null;
+    let busy = false;
+    let outdated = false; // the visible table, because of a change since it was loaded
+    let latest = 0;
+
+    const setStatus = (text, state) => {
+        if (statusElement) {
+            statusElement.textContent = text;
+            statusElement.className = 'sync-status' + (state ? ' ' + state : '');
+        }
+    };
+
+    function setLoading(name) {
+        loading = name;
+        entries.forEach(([key, view]) => {
+            // Keep the width, so that the buttons next to it don't move under the cursor.
+            view.button.style.minWidth = key === name ? view.button.offsetWidth + 'px' : '';
+            // The visible table can be hidden while it reloads.
+            view.button.disabled = busy || (key === name && key !== shown);
+            view.button.textContent = key === name ? t('user_vo', 'Loading...') : labels[key];
+        });
+    }
+
+    // Its rows and buttons may refer to things that are gone, so they can't be used.
+    function setOutdated(value) {
+        outdated = value;
+        entries.forEach(([, view]) => {
+            view.results.inert = value;
+            view.results.style.opacity = value ? '0.5' : '';
+        });
+    }
+
+    function show(name) {
+        shown = name;
+        setOutdated(false);
+        entries.forEach(([key, view]) => {
+            view.results.style.display = name !== null && views[name].results === view.results ? 'block' : 'none';
+            view.button.classList.toggle('primary', key === name);
+            view.button.setAttribute('aria-pressed', String(key === name));
+        });
+    }
+
+    // Also drops the answer to a request still running.
+    function hide() {
+        latest++;
+        setLoading(null);
+        show(null);
+        if (onHide) {
+            onHide();
+        }
+    }
+
+    function load(name) {
+        const request = ++latest;
+        setLoading(name);
+        setStatus(views[name].status || '', 'syncing');
+
+        fetch(OC.generateUrl(views[name].url), {
+            method: 'GET',
+            headers: {
+                'Content-Type': 'application/json',
+                'requesttoken': OC.requestToken
+            }
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (request !== latest) {
+                return;
+            }
+            if (!data.success) {
+                throw data.error || data.message || 'Unknown error';
+            }
+            views[name].render(data);
+            show(name);
+            setStatus('');
+        })
+        .catch(error => {
+            if (request === latest) {
+                if (outdated) {
+                    hide();
+                }
+                setStatus(t('user_vo', 'Error:') + ' ' + error, 'error');
+                OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + error, { type: 'error' });
+            }
+        })
+        .finally(() => {
+            if (request === latest) {
+                setLoading(null);
+            }
+        });
+    }
+
+    entries.forEach(([name, view]) => {
+        view.button.addEventListener('click', () => {
+            if (shown === name) {
+                hide();
+                setStatus('');
+            } else {
+                load(name);
+            }
+        });
+    });
+
+    show(null);
+
+    return {
+        show,
+        hide,
+        /** While true, drops a running request and disables the buttons. */
+        setBusy(value) {
+            busy = value;
+            latest++;
+            setLoading(null);
+        },
+        /** Reloads the visible table, or only the given one; does nothing if it is hidden. */
+        refresh(name = null) {
+            if (shown !== null && (name === null || name === shown)) {
+                setOutdated(true);
+            }
+            if (name === null ? loading || shown : name === loading || name === shown) {
+                load(loading || shown);
+            }
+        }
+    };
+}
+
 // Exposed for Jest (Node's `module` global is undefined in the browser, so this is a no-op there)
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
@@ -694,36 +833,8 @@ document.addEventListener('DOMContentLoaded', function() {
         return;
     }
 
-    scanButton.addEventListener('click', function() {
-        scanButton.disabled = true;
-        scanButton.textContent = t('user_vo', 'Scanning...');
-
-        fetch(OC.generateUrl('/apps/user_vo/admin/scan-duplicates'), {
-            method: 'GET',
-            headers: {
-                'Content-Type': 'application/json',
-                'requesttoken': OC.requestToken
-            }
-        })
-        .then(response => {
-            return response.json();
-        })
-        .then(data => {
-            scanButton.disabled = false;
-            scanButton.textContent = t('user_vo', 'Scan for Users');
-
-            if (data.success) {
-                displayResults(data);
-            } else {
-                OC.Notification.showTemporary(t('user_vo', 'Error scanning for users') + ': ' + data.error);
-            }
-        })
-        .catch(error => {
-            console.error('Fetch error:', error);
-            scanButton.disabled = false;
-            scanButton.textContent = t('user_vo', 'Scan for Users');
-            OC.Notification.showTemporary(t('user_vo', 'Error scanning for users') + ': ' + error);
-        });
+    const scanView = createViewSwitcher({
+        scan: { button: scanButton, results: scanResults, url: '/apps/user_vo/admin/scan-duplicates', render: displayResults }
     });
 
     function displayResults(data) {
@@ -753,7 +864,6 @@ document.addEventListener('DOMContentLoaded', function() {
             allUsersResults.style.display = 'block';
         }
 
-        scanResults.style.display = 'block';
     }
 
     function displayDuplicateSets(duplicateSets) {
@@ -837,7 +947,7 @@ document.addEventListener('DOMContentLoaded', function() {
         .then(data => {
             if (data.success) {
                 OC.Notification.showTemporary(t('user_vo', 'User exposed successfully'));
-                scanButton.click(); // Refresh the list
+                scanView.refresh();
             } else {
                 OC.Notification.showTemporary(t('user_vo', 'Error exposing user') + ': ' + data.error);
             }
@@ -860,7 +970,7 @@ document.addEventListener('DOMContentLoaded', function() {
         .then(data => {
             if (data.success) {
                 OC.Notification.showTemporary(t('user_vo', 'User hidden successfully'));
-                scanButton.click(); // Refresh the list
+                scanView.refresh();
             } else {
                 OC.Notification.showTemporary(t('user_vo', 'Error hiding user') + ': ' + data.error);
             }
@@ -1129,187 +1239,82 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     }
 
-    // View local data (fast, no API calls)
-    const viewLocalDataButton = document.getElementById('view-local-data');
-    if (viewLocalDataButton) {
-        viewLocalDataButton.addEventListener('click', function() {
-            viewLocalDataButton.disabled = true;
-            syncAllUsersStatus.textContent = t('user_vo', 'Loading users...');
-            syncAllUsersStatus.className = 'sync-status syncing';
-            userSyncResults.style.display = 'none';
+    // "View Users" reads the database only, "Preview VO" asks VereinOnline.
+    function displayUserPreview(title, data) {
+        userSyncSummary.innerHTML = `
+            <p><strong>${title}</strong></p>
+            <ul>
+                <li>${t('user_vo', 'Total users:')} ${data.total}</li>
+            </ul>
+        `;
 
-            fetch(OC.generateUrl('/apps/user_vo/admin/preview-local-users'), {
-                method: 'GET',
-                headers: {
-                    'requesttoken': OC.requestToken
+        userSyncList.innerHTML = '';
+        data.results.forEach(result => {
+            const row = document.createElement('tr');
+            row.className = result.status;
+
+            const statusIcon = result.status === 'info' ? 'ℹ' :
+                             result.status === 'deleted' ? '⚠' :
+                             result.status === 'failed' ? '✗' :
+                             result.status === 'skipped' ? '○' : '○';
+
+            // Format VO Group IDs column
+            let voGroupIdsDisplay = '-';
+            if (result.vo_group_ids) {
+                const groupIds = result.vo_group_ids.split(',').filter(id => id.trim());
+                const groupCount = groupIds.length;
+                if (groupCount > 0) {
+                    // Show count with full list in tooltip
+                    voGroupIdsDisplay = `<span title="All VO group IDs: ${escapeHtml(groupIds.join(', '))}">${groupCount}</span>`;
                 }
-            })
-            .then(response => response.json())
-            .then(data => {
-                viewLocalDataButton.disabled = false;
+            }
 
-                if (data.success) {
-                    syncAllUsersStatus.textContent = '';
+            // Format Managed Groups column
+            let managedGroupsDisplay = '-';
+            if (result.managed_groups_count > 0) {
+                const groupNames = result.managed_groups_names || '';
+                managedGroupsDisplay = `<span title="Managed groups: ${escapeHtml(groupNames)}">${result.managed_groups_count}</span>`;
+            } else {
+                managedGroupsDisplay = `<span title="No managed groups">0</span>`;
+            }
 
-                    // Show summary
-                    userSyncSummary.innerHTML = `
-                        <p><strong>${t('user_vo', 'Local user data (database only):')}</strong></p>
-                        <ul>
-                            <li>${t('user_vo', 'Total users:')} ${data.total}</li>
-                        </ul>
-                    `;
-
-                    // Show results table
-                    userSyncList.innerHTML = '';
-                    data.results.forEach(result => {
-                        const row = document.createElement('tr');
-                        row.className = result.status;
-
-                        const statusIcon = result.status === 'info' ? 'ℹ' :
-                                         result.status === 'skipped' ? '○' : '○';
-
-                        // Format VO Group IDs column
-                        let voGroupIdsDisplay = '-';
-                        if (result.vo_group_ids) {
-                            const groupIds = result.vo_group_ids.split(',').filter(id => id.trim());
-                            const groupCount = groupIds.length;
-                            if (groupCount > 0) {
-                                // Show count with full list in tooltip
-                                voGroupIdsDisplay = `<span title="All VO group IDs: ${escapeHtml(groupIds.join(', '))}">${groupCount}</span>`;
-                            }
-                        }
-
-                        // Format Managed Groups column
-                        let managedGroupsDisplay = '-';
-                        if (result.managed_groups_count > 0) {
-                            const groupNames = result.managed_groups_names || '';
-                            managedGroupsDisplay = `<span title="Managed groups: ${escapeHtml(groupNames)}">${result.managed_groups_count}</span>`;
-                        } else {
-                            managedGroupsDisplay = `<span title="No managed groups">0</span>`;
-                        }
-
-                        row.innerHTML = `
-                            <td><input type="checkbox" class="sync-user-checkbox" data-uid="${escapeHtml(result.uid)}" /></td>
-                            <td>${escapeHtml(result.uid)}</td>
-                            <td>${escapeHtml(result.vo_username || '-')}</td>
-                            <td>${escapeHtml(result.vo_user_id || '-')}</td>
-                            <td>${escapeHtml(result.display_name || '-')}</td>
-                            <td>${escapeHtml(result.email || '-')}</td>
-                            <td>${escapeHtml(result.photo_status || '-')}</td>
-                            <td>${voGroupIdsDisplay}</td>
-                            <td>${managedGroupsDisplay}</td>
-                            <td>${escapeHtml(formatDateTime(result.last_synced))}</td>
-                            <td><span class="status-${result.status}">${statusIcon} ${escapeHtml(result.message)}</span></td>
-                        `;
-                        userSyncList.appendChild(row);
-                    });
-
-                    userSyncResults.style.display = 'block';
-                } else {
-                    syncAllUsersStatus.textContent = t('user_vo', 'Failed to load data:') + ' ' + (data.error || 'Unknown error');
-                    syncAllUsersStatus.className = 'sync-status error';
-                    OC.Notification.showTemporary(t('user_vo', 'Error loading data') + ': ' + (data.error || 'Unknown error'));
-                }
-            })
-            .catch(error => {
-                viewLocalDataButton.disabled = false;
-                syncAllUsersStatus.textContent = t('user_vo', 'Error:') + ' ' + error;
-                syncAllUsersStatus.className = 'sync-status error';
-                OC.Notification.showTemporary(t('user_vo', 'Error loading data') + ': ' + error);
-            });
+            row.innerHTML = `
+                <td><input type="checkbox" class="sync-user-checkbox" data-uid="${escapeHtml(result.uid)}" /></td>
+                <td>${escapeHtml(result.uid)}</td>
+                <td>${escapeHtml(result.vo_username || '-')}</td>
+                <td>${escapeHtml(result.vo_user_id || '-')}</td>
+                <td>${escapeHtml(result.display_name || '-')}</td>
+                <td>${escapeHtml(result.email || '-')}</td>
+                <td>${escapeHtml(result.photo_status || '-')}</td>
+                <td>${voGroupIdsDisplay}</td>
+                <td>${managedGroupsDisplay}</td>
+                <td>${escapeHtml(formatDateTime(result.last_synced))}</td>
+                <td><span class="status-${result.status}">${statusIcon} ${escapeHtml(result.message)}</span></td>
+            `;
+            userSyncList.appendChild(row);
         });
     }
 
-    // View user metadata (with VO API calls)
-    const viewUserMetadataButton = document.getElementById('view-user-metadata');
-    if (viewUserMetadataButton) {
-        viewUserMetadataButton.addEventListener('click', function() {
-            viewUserMetadataButton.disabled = true;
-            syncAllUsersStatus.textContent = t('user_vo', 'Previewing from VO... (this may take a moment)');
-            syncAllUsersStatus.className = 'sync-status syncing';
-            userSyncResults.style.display = 'none';
-
-            fetch(OC.generateUrl('/apps/user_vo/admin/preview-vo-users'), {
-                method: 'GET',
-                headers: {
-                    'requesttoken': OC.requestToken
-                }
-            })
-            .then(response => response.json())
-            .then(data => {
-                viewUserMetadataButton.disabled = false;
-
-                if (data.success) {
-                    syncAllUsersStatus.textContent = '';
-
-                    // Show summary
-                    userSyncSummary.innerHTML = `
-                        <p><strong>${t('user_vo', 'User metadata (not synced):')}</strong></p>
-                        <ul>
-                            <li>${t('user_vo', 'Total users:')} ${data.total}</li>
-                        </ul>
-                    `;
-
-                    // Show results table
-                    userSyncList.innerHTML = '';
-                    data.results.forEach(result => {
-                        const row = document.createElement('tr');
-                        row.className = result.status;
-
-                        const statusIcon = result.status === 'info' ? 'ℹ' :
-                                         result.status === 'deleted' ? '⚠' :
-                                         result.status === 'failed' ? '✗' :
-                                         result.status === 'skipped' ? '○' : '○';
-
-                        // Format VO Group IDs column
-                        let voGroupIdsDisplay = '-';
-                        if (result.vo_group_ids) {
-                            const groupIds = result.vo_group_ids.split(',').filter(id => id.trim());
-                            const groupCount = groupIds.length;
-                            if (groupCount > 0) {
-                                // Show count with full list in tooltip
-                                voGroupIdsDisplay = `<span title="All VO group IDs: ${escapeHtml(groupIds.join(', '))}">${groupCount}</span>`;
-                            }
-                        }
-
-                        // Format Managed Groups column
-                        let managedGroupsDisplay = '-';
-                        if (result.managed_groups_count > 0) {
-                            const groupNames = result.managed_groups_names || '';
-                            managedGroupsDisplay = `<span title="Managed groups: ${escapeHtml(groupNames)}">${result.managed_groups_count}</span>`;
-                        } else {
-                            managedGroupsDisplay = `<span title="No managed groups">0</span>`;
-                        }
-
-                        row.innerHTML = `
-                            <td><input type="checkbox" class="sync-user-checkbox" data-uid="${escapeHtml(result.uid)}" /></td>
-                            <td>${escapeHtml(result.uid)}</td>
-                            <td>${escapeHtml(result.vo_username || '-')}</td>
-                            <td>${escapeHtml(result.vo_user_id || '-')}</td>
-                            <td>${escapeHtml(result.display_name || '-')}</td>
-                            <td>${escapeHtml(result.email || '-')}</td>
-                            <td>${escapeHtml(result.photo_status || '-')}</td>
-                            <td>${voGroupIdsDisplay}</td>
-                            <td>${managedGroupsDisplay}</td>
-                            <td>${escapeHtml(formatDateTime(result.last_synced))}</td>
-                            <td><span class="status-${result.status}">${statusIcon} ${escapeHtml(result.message)}</span></td>
-                        `;
-                        userSyncList.appendChild(row);
-                    });
-
-                    userSyncResults.style.display = 'block';
-                } else {
-                    syncAllUsersStatus.textContent = t('user_vo', 'Failed to load metadata:') + ' ' + (data.error || 'Unknown error');
-                    syncAllUsersStatus.className = 'sync-status error';
-                }
-            })
-            .catch(error => {
-                viewUserMetadataButton.disabled = false;
-                syncAllUsersStatus.textContent = t('user_vo', 'Error:') + ' ' + error;
-                syncAllUsersStatus.className = 'sync-status error';
-            });
-        });
-    }
+    const usersView = createViewSwitcher({
+        local: {
+            button: document.getElementById('view-local-data'),
+            results: userSyncResults,
+            url: '/apps/user_vo/admin/preview-local-users',
+            status: t('user_vo', 'Loading users...'),
+            render: data => displayUserPreview(t('user_vo', 'Local user data (database only):'), data)
+        },
+        preview: {
+            button: document.getElementById('view-user-metadata'),
+            results: userSyncResults,
+            url: '/apps/user_vo/admin/preview-vo-users',
+            status: t('user_vo', 'Previewing from VO... (this may take a moment)'),
+            render: data => displayUserPreview(t('user_vo', 'User metadata (not synced):'), data)
+        }
+    }, {
+        statusElement: syncAllUsersStatus,
+        // "Sync Selected Users" must not act on rows nobody can see.
+        onHide: () => { userSyncList.innerHTML = ''; }
+    });
 
     // Sync all users
     if (syncAllUsersButton) {
@@ -1319,7 +1324,8 @@ document.addEventListener('DOMContentLoaded', function() {
             setSyncActionsBusy(true);
             syncAllUsersStatus.textContent = t('user_vo', 'Syncing from VO... (this may take a moment)');
             syncAllUsersStatus.className = 'sync-status syncing';
-            userSyncResults.style.display = 'none';
+            usersView.hide();
+            usersView.setBusy(true);
 
             fetch(OC.generateUrl('/apps/user_vo/admin/sync-from-vo'), {
                 method: 'POST',
@@ -1331,6 +1337,7 @@ document.addEventListener('DOMContentLoaded', function() {
             .then(response => response.json())
             .then(data => {
                 setSyncActionsBusy(false);
+                usersView.setBusy(false);
 
                 if (data.success) {
                     const summary = data.summary;
@@ -1392,7 +1399,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         userSyncList.appendChild(row);
                     });
 
-                    userSyncResults.style.display = 'block';
+                    usersView.show('local'); // so that its button hides the results
 
                     OC.Notification.showTemporary(
                         t('user_vo', 'User sync completed: {success} succeeded, {failed} failed', {
@@ -1407,18 +1414,19 @@ document.addEventListener('DOMContentLoaded', function() {
             })
             .catch(error => {
                 setSyncActionsBusy(false);
+                usersView.setBusy(false);
                 syncAllUsersStatus.textContent = t('user_vo', 'Error:') + ' ' + error;
                 syncAllUsersStatus.className = 'sync-status error';
             });
         });
     }
 
-    // Mutual exclusion between Full Resync, Sync All Users, and Sync All
-    // Groups (plus their shortcuts) - avoids overlapping admin-triggered
+    // Mutual exclusion between Full Resync, Sync All Users, Sync Selected
+    // Users, and Sync All Groups (plus their shortcuts) - avoids overlapping admin-triggered
     // syncs. Does not cover "Sync Selected Groups" or per-row sync buttons,
     // or the nightly cron/sweep.
     function setSyncActionsBusy(busy) {
-        ['full-resync', 'sync-all-users', 'sync-all-groups', 'sync-all-users-shortcut', 'sync-all-groups-shortcut'].forEach(function(id) {
+        ['full-resync', 'sync-all-users', 'sync-all-groups', 'sync-all-users-shortcut', 'sync-all-groups-shortcut', 'sync-selected-users-btn'].forEach(function(id) {
             const el = document.getElementById(id);
             if (el) {
                 el.disabled = busy;
@@ -1505,11 +1513,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     // Declared further down this file, but safe to reference
                     // here - this callback only runs after the fetches above
                     // resolve, well after the rest of the file has run.
-                    if (currentViewType === 'managed' && loadManagedGroupsButton) {
-                        loadManagedGroupsButton.click();
-                    } else if (currentViewType === 'all' && loadAllVOGroupsButton) {
-                        loadAllVOGroupsButton.click();
-                    }
+                    groupsView.refresh();
                 });
             })
             .catch(error => {
@@ -1539,6 +1543,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // Pre-provision user accounts
     const searchVOUsersBtn = document.getElementById('search-vo-users-btn');
+    let latestSearch = 0;
     if (searchVOUsersBtn) {
         searchVOUsersBtn.addEventListener('click', function() {
             const searchTerm = document.getElementById('vo-user-search').value.trim();
@@ -1553,6 +1558,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 searchWarning.style.display = 'none';
             }
 
+            const search = ++latestSearch;
             searchVOUsersBtn.disabled = true;
             searchStatus.textContent = t('user_vo', 'Searching...');
             searchStatus.className = 'sync-status';
@@ -1568,6 +1574,9 @@ document.addEventListener('DOMContentLoaded', function() {
             })
             .then(response => response.json())
             .then(data => {
+                if (search !== latestSearch) {
+                    return;
+                }
                 searchVOUsersBtn.disabled = false;
                 if (data.success) {
                     displayVOUserSearchResults(data);
@@ -1580,12 +1589,31 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
             })
             .catch(error => {
+                if (search !== latestSearch) {
+                    return;
+                }
                 searchVOUsersBtn.disabled = false;
                 searchStatus.textContent = t('user_vo', 'Error:') + ' ' + error;
                 searchStatus.className = 'sync-status error';
             });
         });
     }
+
+    // Repeats the search after a change, unless its results are hidden.
+    function refreshVOUserSearch() {
+        if (document.getElementById('vo-user-search-results').style.display !== 'none') {
+            searchVOUsersBtn.click();
+        }
+    }
+
+    document.getElementById('hide-vo-user-search')?.addEventListener('click', function() {
+        latestSearch++; // drops the answer to a search still running
+        searchVOUsersBtn.disabled = false;
+        document.getElementById('vo-user-search-results').style.display = 'none';
+        document.getElementById('vo-user-search-warning').style.display = 'none';
+        document.getElementById('search-vo-users-status').textContent = '';
+        document.getElementById('bulk-create-status').textContent = '';
+    });
 
     const voUserSearchInput = document.getElementById('vo-user-search');
     if (voUserSearchInput && searchVOUsersBtn) {
@@ -1678,7 +1706,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         t('user_vo', "Account '{username}' created successfully", { username: data.nc_username })
                     );
                     // Refresh search results
-                    document.getElementById('search-vo-users-btn').click();
+                    refreshVOUserSearch();
                 } else {
                     OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + data.error, { type: 'error' });
                     button.disabled = false;
@@ -1736,19 +1764,25 @@ document.addEventListener('DOMContentLoaded', function() {
                     });
                     bulkCreateStatus.textContent = message;
                     bulkCreateStatus.className = 'sync-status success';
-                    OC.Notification.showTemporary(t('user_vo', 'Bulk account creation completed'));
+                    OC.Notification.showTemporary(t('user_vo', 'Bulk account creation completed') + ' - ' + message);
 
                     // Refresh search results
-                    setTimeout(() => document.getElementById('search-vo-users-btn').click(), 1000);
+                    setTimeout(refreshVOUserSearch, 1000);
                 } else {
-                    bulkCreateStatus.textContent = t('user_vo', 'Error:') + ' ' + (data.error || 'Unknown error');
-                    bulkCreateStatus.className = 'sync-status error';
+                    throw data.error || 'Unknown error';
                 }
             })
             .catch(error => {
                 bulkCreateBtn.disabled = false;
                 bulkCreateStatus.textContent = t('user_vo', 'Error:') + ' ' + error;
                 bulkCreateStatus.className = 'sync-status error';
+                OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + error, { type: 'error' });
+            })
+            .finally(() => {
+                // Hidden meanwhile: don't show this next to a later search, the notification is enough.
+                if (document.getElementById('vo-user-search-results').style.display === 'none') {
+                    bulkCreateStatus.textContent = '';
+                }
             });
         });
     }
@@ -1786,7 +1820,8 @@ document.addEventListener('DOMContentLoaded', function() {
             }
 
             // Use unified status area
-            syncSelectedBtn.disabled = true;
+            setSyncActionsBusy(true);
+            usersView.setBusy(true);
             syncAllUsersStatus.textContent = t('user_vo', 'Syncing {count} user(s)...', {count: selectedUids.length});
             syncAllUsersStatus.className = 'sync-status syncing';
 
@@ -1805,7 +1840,8 @@ document.addEventListener('DOMContentLoaded', function() {
             })
             .then(response => response.json())
             .then(data => {
-                syncSelectedBtn.disabled = false;
+                setSyncActionsBusy(false);
+                usersView.setBusy(false);
 
                 if (data.success) {
                     const summary = data.summary;
@@ -1818,7 +1854,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     if (data.results && data.results.length > 0) {
                         data.results.forEach(result => {
                             // Find the existing row for this user
-                            const existingCheckbox = userSyncList.querySelector(`.sync-user-checkbox[data-uid="${escapeHtml(result.uid)}"]`);
+                            const existingCheckbox = userSyncList.querySelector(`.sync-user-checkbox[data-uid="${CSS.escape(result.uid)}"]`);
                             if (existingCheckbox) {
                                 const existingRow = existingCheckbox.closest('tr');
 
@@ -1885,7 +1921,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
             })
             .catch(error => {
-                syncSelectedBtn.disabled = false;
+                setSyncActionsBusy(false);
+                usersView.setBusy(false);
                 syncAllUsersStatus.textContent = t('user_vo', 'Error: {error}', {error: error.message});
                 syncAllUsersStatus.className = 'sync-status error';
                 OC.Notification.showTemporary(t('user_vo', 'Failed to sync selected users: {error}', {error: error.message}));
@@ -1904,19 +1941,15 @@ document.addEventListener('DOMContentLoaded', function() {
     const groupsSummary = document.getElementById('groups-summary');
     const groupsList = document.getElementById('groups-list');
 
-    // Store expanded group position indices and current view type for state preservation
+    // Store expanded group position indices for state preservation
     // Using position index instead of group ID allows expansion state to work for placeholder parents
     let expandedGroupIndices = new Set();
-    let currentViewType = null; // 'all' or 'managed'
 
     // Display groups in the table
     function displayGroups(groups, viewType) {
         const managedCount = groups.filter(g => g.is_managed).length;
         const deletedCount = groups.filter(g => g.deleted_in_vo).length;
         const totalCount = groups.length;
-
-        // Track current view type for state handling
-        currentViewType = viewType;
 
         // Enable/disable bulk buttons based on view
         const bulkCreateButton = document.getElementById('bulk-create-groups');
@@ -2169,75 +2202,22 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
-    // Load all VO groups
-    if (loadAllVOGroupsButton) {
-        loadAllVOGroupsButton.addEventListener('click', function() {
-            loadAllVOGroupsButton.disabled = true;
-            groupsStatus.textContent = t('user_vo', 'Loading groups from VO... (this may take a moment)');
-            groupsStatus.className = 'sync-status syncing';
-            groupsResults.style.display = 'none';
-
-            fetch(OC.generateUrl('/apps/user_vo/admin/fetch-all-vo-groups'), {
-                method: 'GET',
-                headers: {
-                    'requesttoken': OC.requestToken
-                }
-            })
-            .then(response => response.json())
-            .then(data => {
-                loadAllVOGroupsButton.disabled = false;
-
-                if (data.success) {
-                    groupsStatus.textContent = '';
-                    displayGroups(data.groups, 'all');
-                    groupsResults.style.display = 'block';
-                } else {
-                    groupsStatus.textContent = '';
-                    OC.Notification.showTemporary(t('user_vo', 'Failed to load groups:') + ' ' + (data.error || 'Unknown error'), { type: 'error' });
-                }
-            })
-            .catch(error => {
-                loadAllVOGroupsButton.disabled = false;
-                groupsStatus.textContent = '';
-                OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + error, { type: 'error' });
-            });
-        });
-    }
-
-    // Load managed groups
-    if (loadManagedGroupsButton) {
-        loadManagedGroupsButton.addEventListener('click', function() {
-            loadManagedGroupsButton.disabled = true;
-            groupsStatus.textContent = t('user_vo', 'Loading managed groups...');
-            groupsStatus.className = 'sync-status syncing';
-            groupsResults.style.display = 'none';
-
-            fetch(OC.generateUrl('/apps/user_vo/admin/fetch-managed-groups'), {
-                method: 'GET',
-                headers: {
-                    'requesttoken': OC.requestToken
-                }
-            })
-            .then(response => response.json())
-            .then(data => {
-                loadManagedGroupsButton.disabled = false;
-
-                if (data.success) {
-                    groupsStatus.textContent = '';
-                    displayGroups(data.groups, 'managed');
-                    groupsResults.style.display = 'block';
-                } else {
-                    groupsStatus.textContent = '';
-                    OC.Notification.showTemporary(t('user_vo', 'Failed to load groups:') + ' ' + (data.error || 'Unknown error'), { type: 'error' });
-                }
-            })
-            .catch(error => {
-                loadManagedGroupsButton.disabled = false;
-                groupsStatus.textContent = '';
-                OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + error, { type: 'error' });
-            });
-        });
-    }
+    const groupsView = createViewSwitcher({
+        all: {
+            button: loadAllVOGroupsButton,
+            results: groupsResults,
+            url: '/apps/user_vo/admin/fetch-all-vo-groups',
+            status: t('user_vo', 'Loading groups from VO... (this may take a moment)'),
+            render: data => displayGroups(data.groups, 'all')
+        },
+        managed: {
+            button: loadManagedGroupsButton,
+            results: groupsResults,
+            url: '/apps/user_vo/admin/fetch-managed-groups',
+            status: t('user_vo', 'Loading managed groups...'),
+            render: data => displayGroups(data.groups, 'managed')
+        }
+    }, { statusElement: groupsStatus });
 
     // Sync Selected Groups button
     const bulkSyncGroupsButton = document.getElementById('bulk-sync-groups');
@@ -2307,11 +2287,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     }
 
                     // Reload groups view to show updated data
-                    if (currentViewType === 'managed' && loadManagedGroupsButton) {
-                        loadManagedGroupsButton.click();
-                    } else if (currentViewType === 'all' && loadAllVOGroupsButton) {
-                        loadAllVOGroupsButton.click();
-                    }
+                    groupsView.refresh();
                 } else {
                     OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + (data.error || 'Unknown error'), { type: 'error' });
                 }
@@ -2357,11 +2333,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     }
 
                     // Reload groups view to show updated data
-                    if (currentViewType === 'managed' && loadManagedGroupsButton) {
-                        loadManagedGroupsButton.click();
-                    } else if (currentViewType === 'all' && loadAllVOGroupsButton) {
-                        loadAllVOGroupsButton.click();
-                    }
+                    groupsView.refresh();
                 } else {
                     OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + (data.error || 'Unknown error'), { type: 'error' });
                 }
@@ -2459,11 +2431,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     }
 
                     // Refresh the current view while preserving state
-                    if (currentViewType === 'all') {
-                        loadAllVOGroupsButton.click();
-                    } else if (currentViewType === 'managed') {
-                        loadManagedGroupsButton.click();
-                    }
+                    groupsView.refresh();
                 } else {
                     OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + data.error, { type: 'error' });
                     button.disabled = false;
@@ -2503,8 +2471,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         t('user_vo', "Group '{name}' recreated successfully", { name: data.vo_group_name || data.nc_group_id })
                     );
 
-                    // nc_group_missing rows only appear in the managed view
-                    loadManagedGroupsButton.click();
+                    groupsView.refresh();
                 } else {
                     OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + data.error, { type: 'error' });
                     button.disabled = false;
@@ -2552,11 +2519,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     );
 
                     // Refresh the current view while preserving state
-                    if (currentViewType === 'all') {
-                        loadAllVOGroupsButton.click();
-                    } else if (currentViewType === 'managed') {
-                        loadManagedGroupsButton.click();
-                    }
+                    groupsView.refresh();
                 } else {
                     OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + data.error, { type: 'error' });
                     button.disabled = false;
@@ -2602,11 +2565,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     OC.Notification.showTemporary(message);
 
                     // Refresh the current view to update the "Last Synced" timestamp
-                    if (currentViewType === 'all') {
-                        loadAllVOGroupsButton.click();
-                    } else if (currentViewType === 'managed') {
-                        loadManagedGroupsButton.click();
-                    }
+                    groupsView.refresh();
                 } else {
                     OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + data.error, { type: 'error' });
                     button.disabled = false;
@@ -2684,11 +2643,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
                     // Refresh the current view
                     setTimeout(() => {
-                        if (currentViewType === 'all') {
-                            loadAllVOGroupsButton.click();
-                        } else if (currentViewType === 'managed') {
-                            loadManagedGroupsButton.click();
-                        }
+                        groupsView.refresh();
                     }, 1000);
                 } else {
                     OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + (data.error || 'Unknown error'), { type: 'error' });
@@ -2764,11 +2719,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
                     // Refresh the current view
                     setTimeout(() => {
-                        if (currentViewType === 'all') {
-                            loadAllVOGroupsButton.click();
-                        } else if (currentViewType === 'managed') {
-                            loadManagedGroupsButton.click();
-                        }
+                        groupsView.refresh();
                     }, 1000);
                 } else {
                     OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + (data.error || 'Unknown error'), { type: 'error' });
@@ -2787,85 +2738,22 @@ document.addEventListener('DOMContentLoaded', function() {
         downloadDailyStatsLink.href = OC.generateUrl('/apps/user_vo/admin/usage-stats/download');
     }
 
-    const loadUsageStatsButton = document.getElementById('load-usage-stats');
     const usageStatsResults = document.getElementById('usage-stats-results');
-    let usageStatsRequest = 0;
-
-    function loadUsageStats() {
-        // Only the latest answer counts: an older one may still show the previous setting.
-        const request = ++usageStatsRequest;
-        loadUsageStatsButton.disabled = true;
-        loadUsageStatsButton.textContent = t('user_vo', 'Loading...');
-
-        fetch(OC.generateUrl('/apps/user_vo/admin/usage-stats/current'), {
-            method: 'GET',
-            headers: {
-                'Content-Type': 'application/json',
-                'requesttoken': OC.requestToken
-            }
-        })
-        .then(response => response.json())
-        .then(data => {
-            if (request !== usageStatsRequest) {
-                return;
-            }
-            if (data.success) {
-                usageStatsResults.innerHTML = renderUsageStats(data.stats, data.recorded, data.recording_enabled);
-                usageStatsResults.style.display = 'block';
-            } else {
-                OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + (data.error || data.message || 'Unknown error'), { type: 'error' });
-            }
-        })
-        .catch(error => {
-            if (request !== usageStatsRequest) {
-                return;
-            }
-            OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + error, { type: 'error' });
-        })
-        .finally(() => {
-            if (request === usageStatsRequest) {
-                loadUsageStatsButton.disabled = false;
-                loadUsageStatsButton.textContent = t('user_vo', 'Show Current Usage');
-            }
-        });
-    }
-
-    if (loadUsageStatsButton) {
-        loadUsageStatsButton.addEventListener('click', loadUsageStats);
-    }
-
-    const loadClientNamesButton = document.getElementById('load-client-names');
     const clientNamesResults = document.getElementById('client-names-results');
-    if (loadClientNamesButton) {
-        loadClientNamesButton.addEventListener('click', function() {
-            loadClientNamesButton.disabled = true;
-            loadClientNamesButton.textContent = t('user_vo', 'Loading...');
-
-            fetch(OC.generateUrl('/apps/user_vo/admin/usage-stats/clients'), {
-                method: 'GET',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'requesttoken': OC.requestToken
-                }
-            })
-            .then(response => response.json())
-            .then(data => {
-                if (data.success) {
-                    clientNamesResults.innerHTML = renderClientNames(data.clients);
-                    clientNamesResults.style.display = 'block';
-                } else {
-                    OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + (data.error || data.message || 'Unknown error'), { type: 'error' });
-                }
-            })
-            .catch(error => {
-                OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + error, { type: 'error' });
-            })
-            .finally(() => {
-                loadClientNamesButton.disabled = false;
-                loadClientNamesButton.textContent = t('user_vo', 'Show Client Names');
-            });
-        });
-    }
+    const usageView = createViewSwitcher({
+        stats: {
+            button: document.getElementById('load-usage-stats'),
+            results: usageStatsResults,
+            url: '/apps/user_vo/admin/usage-stats/current',
+            render: data => { usageStatsResults.innerHTML = renderUsageStats(data.stats, data.recorded, data.recording_enabled); }
+        },
+        clients: {
+            button: document.getElementById('load-client-names'),
+            results: clientNamesResults,
+            url: '/apps/user_vo/admin/usage-stats/clients',
+            render: data => { clientNamesResults.innerHTML = renderClientNames(data.clients); }
+        }
+    });
 
     const dailyStatsCheckbox = document.getElementById('enable-daily-stats');
     if (dailyStatsCheckbox) {
@@ -2890,9 +2778,7 @@ document.addEventListener('DOMContentLoaded', function() {
             .then(data => {
                 if (data.success) {
                     OC.Notification.showTemporary(t('user_vo', 'Daily stats setting saved'));
-                    if (usageStatsResults.style.display === 'block' || loadUsageStatsButton.disabled) {
-                        loadUsageStats();
-                    }
+                    usageView.refresh('stats');
                 } else {
                     failed(data.error || data.message || 'Unknown error');
                 }
@@ -2910,40 +2796,16 @@ document.addEventListener('DOMContentLoaded', function() {
         downloadAuditLogLink.href = OC.generateUrl('/apps/user_vo/admin/audit-log/download');
     }
 
-    const loadAuditLogButton = document.getElementById('load-audit-log');
-    const auditLogResults = document.getElementById('audit-log-results');
-    const auditLogList = document.getElementById('audit-log-list');
-    if (loadAuditLogButton) {
-        loadAuditLogButton.addEventListener('click', function() {
-            loadAuditLogButton.disabled = true;
-            loadAuditLogButton.textContent = t('user_vo', 'Loading...');
-
-            fetch(OC.generateUrl('/apps/user_vo/admin/audit-log/recent'), {
-                method: 'GET',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'requesttoken': OC.requestToken
-                }
-            })
-            .then(response => response.json())
-            .then(data => {
-                loadAuditLogButton.disabled = false;
-                loadAuditLogButton.textContent = t('user_vo', 'Load Recent Entries');
-
-                if (data.success) {
-                    auditLogList.innerHTML = data.entries.map(renderAuditLogEntry).join('');
-                    auditLogResults.style.display = 'block';
-                } else {
-                    OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + (data.error || 'Unknown error'), { type: 'error' });
-                }
-            })
-            .catch(error => {
-                loadAuditLogButton.disabled = false;
-                loadAuditLogButton.textContent = t('user_vo', 'Load Recent Entries');
-                OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + error, { type: 'error' });
-            });
-        });
-    }
+    const auditLogView = createViewSwitcher({
+        recent: {
+            button: document.getElementById('load-audit-log'),
+            results: document.getElementById('audit-log-results'),
+            url: '/apps/user_vo/admin/audit-log/recent',
+            render: data => {
+                document.getElementById('audit-log-list').innerHTML = data.entries.map(renderAuditLogEntry).join('');
+            }
+        }
+    });
 
     const clearAuditLogButton = document.getElementById('clear-audit-log');
     if (clearAuditLogButton) {
@@ -2969,9 +2831,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
                 if (data.success) {
                     OC.Notification.showTemporary(t('user_vo', 'Audit log cleared ({count} entries removed)', { count: data.deleted }));
-                    if (auditLogResults && auditLogResults.style.display !== 'none') {
-                        loadAuditLogButton.click();
-                    }
+                    auditLogView.refresh();
                 } else {
                     OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + (data.error || 'Unknown error'), { type: 'error' });
                 }

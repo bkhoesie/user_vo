@@ -99,6 +99,229 @@ describe('interactive DOM wiring (jsdom integration - loads the real admin.js)',
         expect(document.getElementById('download-daily-stats').href).toContain('/apps/user_vo/admin/usage-stats/download');
     });
 
+    test('usage statistics and client names replace each other, and the last click wins', async () => {
+        const stats = document.getElementById('usage-stats-results');
+        const clients = document.getElementById('client-names-results');
+        const statsButton = document.getElementById('load-usage-stats');
+        const clientsButton = document.getElementById('load-client-names');
+        const visible = () => [stats, clients].map(element => element.style.display === 'block');
+        const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+        const pending = [];
+        const answer = (urlPart, data) => pending.filter(([url]) => url.includes(urlPart))
+            .forEach(([, resolve]) => resolve({ json: () => Promise.resolve(data) }));
+        const statsData = { success: true, stats: {}, recorded: { days: 0 }, recording_enabled: true };
+        fetchMock.mockImplementation(url => new Promise(resolve => pending.push([url, resolve])));
+
+        statsButton.click();
+        answer('usage-stats/current', statsData);
+        await settle();
+        expect(visible()).toEqual([true, false]);
+
+        // The old table stays until the new one is there, also if loading it fails.
+        clientsButton.click();
+        expect(visible()).toEqual([true, false]);
+        answer('usage-stats/clients', { success: false, error: 'x' });
+        await settle();
+        expect(visible()).toEqual([true, false]);
+        expect(clientsButton.disabled).toBe(false);
+
+        pending.length = 0;
+        clientsButton.click();
+        answer('usage-stats/clients', { success: true, clients: [] });
+        await settle();
+        expect(visible()).toEqual([false, true]);
+        expect(clientsButton.classList.contains('primary')).toBe(true);
+        expect(statsButton.classList.contains('primary')).toBe(false);
+
+        // Clicking the open view's button hides it.
+        clientsButton.click();
+        expect(visible()).toEqual([false, false]);
+        expect(clientsButton.classList.contains('primary')).toBe(false);
+
+        // A slow answer to an earlier click doesn't switch back.
+        pending.length = 0;
+        statsButton.click();
+        clientsButton.click();
+        answer('usage-stats/clients', { success: true, clients: [] });
+        answer('usage-stats/current', statsData);
+        await settle();
+        expect(visible()).toEqual([false, true]);
+        expect(statsButton.disabled).toBe(false);
+    });
+
+    describe('buttons that open a table', () => {
+        const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+        const answers = {
+            'fetch-all-vo-groups': { success: true, groups: [] },
+            'fetch-managed-groups': { success: true, groups: [] },
+            'preview-local-users': { success: true, total: 1, results: [{ uid: 'a', status: 'info', message: 'm' }] },
+            'preview-vo-users': { success: true, total: 1, results: [{ uid: 'a', status: 'info', message: 'm' }] },
+            'scan-duplicates': { success: true, summary: {}, duplicateSets: [], allPluginUsers: [] },
+            'audit-log/recent': { success: true, entries: [] },
+            'sync-from-vo': { success: true, summary: { total: 1, success: 1, failed: 0 }, results: [{ uid: 'a', status: 'success', message: 'm' }] },
+            'sync-selected-users': { success: true, summary: { total: 1, synced: 1, failed: 0 }, results: [{ uid: 'a', status: 'success', message: 'updated' }] },
+            'sync-all-groups': { success: true, summary: { total: 0, succeeded: 0, failed: 0 }, results: [] },
+        };
+        const answerAll = () => fetchMock.mockImplementation(url => {
+            const key = Object.keys(answers).find(name => url.endsWith(name));
+            return key ? Promise.resolve({ ok: true, json: () => Promise.resolve(answers[key]) }) : new Promise(() => {});
+        });
+        const click = async id => {
+            document.getElementById(id).click();
+            await settle();
+        };
+        const visible = id => document.getElementById(id).style.display === 'block';
+        const highlighted = id => document.getElementById(id).classList.contains('primary');
+
+        test.each([
+            ['load-all-vo-groups', 'groups-results'],
+            ['load-managed-groups', 'groups-results'],
+            ['view-local-data', 'user-sync-results'],
+            ['view-user-metadata', 'user-sync-results'],
+            ['scan-duplicates', 'scan-results'],
+            ['load-audit-log', 'audit-log-results'],
+        ])('%s shows its table and hides it again', async (button, results) => {
+            answerAll();
+            await click(button);
+            expect([visible(results), highlighted(button)]).toEqual([true, true]);
+            await click(button);
+            expect([visible(results), highlighted(button)]).toEqual([false, false]);
+        });
+
+        test('the two group lists replace each other', async () => {
+            answerAll();
+            await click('load-all-vo-groups');
+            await click('load-managed-groups');
+            expect(visible('groups-results')).toBe(true);
+            expect([highlighted('load-all-vo-groups'), highlighted('load-managed-groups')]).toEqual([false, true]);
+        });
+
+        test('a group sync reloads an open list and leaves a hidden one hidden', async () => {
+            answerAll();
+            await click('load-managed-groups');
+            fetchMock.mockClear();
+            await click('sync-all-groups');
+            expect(callsTo('fetch-managed-groups').length).toBeGreaterThanOrEqual(1);
+            expect(visible('groups-results')).toBe(true);
+
+            await click('load-managed-groups');
+            fetchMock.mockClear();
+            await click('sync-all-groups');
+            expect(callsTo('fetch-managed-groups')).toHaveLength(0);
+            expect(visible('groups-results')).toBe(false);
+        });
+
+        test('an outdated list is hidden if reloading it fails', async () => {
+            answerAll();
+            await click('load-managed-groups');
+            const reply = fetchMock.getMockImplementation();
+            fetchMock.mockImplementation(url => url.endsWith('fetch-managed-groups')
+                ? Promise.resolve({ json: () => Promise.resolve({ success: false, error: 'VO down' }) }) : reply(url));
+            await click('sync-all-groups');
+            expect([visible('groups-results'), highlighted('load-managed-groups')]).toEqual([false, false]);
+            expect(document.getElementById('groups-status').textContent).toContain('VO down');
+        });
+
+        test('an outdated list is hidden if loading the other one fails instead', async () => {
+            answerAll();
+            await click('load-managed-groups');
+            const reply = fetchMock.getMockImplementation();
+            fetchMock.mockImplementation(url => {
+                if (url.endsWith('fetch-managed-groups')) {
+                    return new Promise(() => {});
+                }
+                return url.endsWith('fetch-all-vo-groups')
+                    ? Promise.resolve({ json: () => Promise.resolve({ success: false, error: 'VO down' }) }) : reply(url);
+            });
+            await click('sync-all-groups');
+            expect([visible('groups-results'), document.getElementById('groups-results').inert]).toEqual([true, true]);
+            await click('load-all-vo-groups');
+            expect([visible('groups-results'), document.getElementById('groups-results').inert]).toEqual([false, false]);
+        });
+
+        test('an open table can be hidden while the other one loads', async () => {
+            answerAll();
+            await click('view-local-data');
+            const reply = fetchMock.getMockImplementation();
+            fetchMock.mockImplementation(url => url.endsWith('preview-vo-users') ? new Promise(() => {}) : reply(url));
+            await click('view-user-metadata');
+            await click('view-local-data');
+            expect(visible('user-sync-results')).toBe(false);
+            expect(document.getElementById('view-user-metadata').disabled).toBe(false);
+            expect(document.getElementById('sync-all-users-status').textContent).toBe('');
+        });
+
+        test('a selected sync updates the rows of its users', async () => {
+            answerAll();
+            window.CSS = { escape: text => text }; // missing in jsdom
+            await click('view-local-data');
+            document.querySelector('.sync-user-checkbox').checked = true;
+            await click('sync-selected-users-btn');
+            expect(document.getElementById('user-sync-list').textContent).toContain('updated');
+            expect(document.getElementById('view-local-data').disabled).toBe(false);
+        });
+
+        test('a list can be hidden while it reloads', async () => {
+            answerAll();
+            await click('load-managed-groups');
+            const reply = fetchMock.getMockImplementation();
+            fetchMock.mockImplementation(url => url.endsWith('fetch-managed-groups') ? new Promise(() => {}) : reply(url));
+            await click('sync-all-groups');
+            await click('load-managed-groups');
+            expect(visible('groups-results')).toBe(false);
+        });
+
+        test('the user tables cannot be switched during a sync', async () => {
+            answerAll();
+            await click('view-local-data');
+            document.querySelector('.sync-user-checkbox').checked = true;
+            fetchMock.mockImplementation(() => new Promise(() => {}));
+            await click('sync-selected-users-btn');
+            expect(['view-local-data', 'view-user-metadata', 'sync-all-users'].map(id => document.getElementById(id).disabled)).toEqual([true, true, true]);
+            expect(visible('user-sync-results')).toBe(true);
+        });
+
+        test('a failed bulk creation is reported even if the results were hidden', async () => {
+            const pending = [];
+            fetchMock.mockImplementation(() => new Promise(resolve => pending.push(resolve)));
+            window.confirm = () => true;
+            const messages = [];
+            window.OC.Notification.showTemporary = message => messages.push(message);
+            document.getElementById('vo-user-search-list').innerHTML =
+                '<input type="checkbox" class="vo-user-checkbox" data-vo-user-id="1" checked>';
+            document.getElementById('vo-user-search-results').style.display = 'block';
+            await click('bulk-create-accounts-btn');
+            await click('hide-vo-user-search');
+            pending.forEach(resolve => resolve({ json: () => Promise.resolve({ success: false, error: 'VO down' }) }));
+            await settle();
+            expect(messages.join()).toContain('VO down');
+            expect(document.getElementById('bulk-create-status').textContent).toBe('');
+        });
+
+        test('hidden search results stay hidden when a running search answers', async () => {
+            const pending = [];
+            fetchMock.mockImplementation(() => new Promise(resolve => pending.push(resolve)));
+            document.getElementById('vo-user-search-results').style.display = 'block';
+            await click('search-vo-users-btn');
+            await click('hide-vo-user-search');
+            pending.forEach(resolve => resolve({ json: () => Promise.resolve({ success: true, count: 0, users: [], results: [] }) }));
+            await settle();
+            expect(visible('vo-user-search-results')).toBe(false);
+            expect(document.getElementById('search-vo-users-btn').disabled).toBeFalsy();
+            expect(document.getElementById('search-vo-users-status').textContent).toBe('');
+        });
+
+        test('sync results can be hidden, and hidden users are not left selected', async () => {
+            answerAll();
+            await click('sync-all-users');
+            expect([visible('user-sync-results'), highlighted('view-local-data')]).toEqual([true, true]);
+            document.querySelector('.sync-user-checkbox').checked = true;
+            await click('view-local-data');
+            expect(visible('user-sync-results')).toBe(false);
+            expect(document.querySelectorAll('.sync-user-checkbox:checked')).toHaveLength(0);
+        });
+    });
+
     test('the daily stats checkbox POSTs its new state', () => {
         document.getElementById('enable-daily-stats').click();
 

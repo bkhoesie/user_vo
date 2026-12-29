@@ -325,6 +325,7 @@ style('user_vo', 'admin');
 
         <div id="vo-user-search-results" style="display:none; margin-top: 20px;">
             <h4><?php p($l->t('Search Results')); ?></h4>
+            <p><button id="hide-vo-user-search" class="button"><?php p($l->t('Hide Results')); ?></button></p>
             <div id="vo-user-search-summary"></div>
 
             <table class="vo-users-table">

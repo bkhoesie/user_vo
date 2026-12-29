@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   browsers. The numbers are saved once per day (totals only, can be turned off) and can be
   downloaded as CSV. A list of the anonymized client names shows how each is counted
 
+### Changed
+- Clicking the button of an open table on the admin page hides it again; the open table's button is
+  highlighted
+
 ### Fixed
 - App passwords and desktop/mobile client logins no longer stop working after VereinOnline was
   briefly unreachable; clients get a temporary error and retry instead of needing a new login.
@@ -22,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A wrong password is sent to VereinOnline, and logged, only once per login attempt
 
 ### Security
+- Quotes in names from VereinOnline can no longer add attributes to elements of the admin page
 - On PHP 8.2 and newer, a failed VereinOnline request no longer writes the API token or password to
   `nextcloud.log` stack traces
 - A failed user or group sync during login no longer writes part of the member's password to
