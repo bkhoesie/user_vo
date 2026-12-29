@@ -477,6 +477,7 @@ function createViewSwitcher(views, { statusElement = null, onHide = null } = {})
     const labels = Object.fromEntries(entries.map(([name, view]) => [name, view.button.textContent]));
     let shown = null;
     let loading = null;
+    let busy = false;
     let latest = 0;
 
     const setStatus = (text, state) => {
@@ -491,7 +492,7 @@ function createViewSwitcher(views, { statusElement = null, onHide = null } = {})
         entries.forEach(([key, view]) => {
             // Keep the width, so that the buttons next to it don't move under the cursor.
             view.button.style.minWidth = key === name ? view.button.offsetWidth + 'px' : '';
-            view.button.disabled = key === name;
+            view.button.disabled = busy || key === name;
             view.button.textContent = key === name ? t('user_vo', 'Loading...') : labels[key];
         });
     }
@@ -515,7 +516,8 @@ function createViewSwitcher(views, { statusElement = null, onHide = null } = {})
         }
     }
 
-    function load(name) {
+    // hideOnError: the visible table is outdated, so don't leave it standing.
+    function load(name, hideOnError = false) {
         const request = ++latest;
         setLoading(name);
         setStatus(views[name].status || '', 'syncing');
@@ -541,6 +543,9 @@ function createViewSwitcher(views, { statusElement = null, onHide = null } = {})
         })
         .catch(error => {
             if (request === latest) {
+                if (hideOnError) {
+                    hide();
+                }
                 setStatus(t('user_vo', 'Error:') + ' ' + error, 'error');
                 OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + error, { type: 'error' });
             }
@@ -554,22 +559,30 @@ function createViewSwitcher(views, { statusElement = null, onHide = null } = {})
 
     entries.forEach(([name, view]) => {
         view.button.addEventListener('click', () => {
-            if (shown === name && loading === null) {
+            if (shown === name) {
                 hide();
+                setStatus('');
             } else {
                 load(name);
             }
         });
     });
 
+    show(null);
+
     return {
         show,
         hide,
+        /** While true, drops a running request and disables the buttons. */
+        setBusy(value) {
+            busy = value;
+            latest++;
+            setLoading(null);
+        },
         /** Reloads the visible table, or only the given one; does nothing if it is hidden. */
         refresh(name = null) {
-            const current = loading || shown;
-            if (current !== null && (name === null || name === current)) {
-                load(current);
+            if (name === null ? loading || shown : name === loading || name === shown) {
+                load(loading || shown, true);
             }
         }
     };
@@ -1298,6 +1311,7 @@ document.addEventListener('DOMContentLoaded', function() {
             syncAllUsersStatus.textContent = t('user_vo', 'Syncing from VO... (this may take a moment)');
             syncAllUsersStatus.className = 'sync-status syncing';
             usersView.hide();
+            usersView.setBusy(true);
 
             fetch(OC.generateUrl('/apps/user_vo/admin/sync-from-vo'), {
                 method: 'POST',
@@ -1309,10 +1323,10 @@ document.addEventListener('DOMContentLoaded', function() {
             .then(response => response.json())
             .then(data => {
                 setSyncActionsBusy(false);
+                usersView.setBusy(false);
 
                 if (data.success) {
                     const summary = data.summary;
-                    usersView.hide(); // a table may have been opened during the sync
                     syncAllUsersStatus.textContent = '';
 
                     // Show summary with photo errors
@@ -1386,18 +1400,19 @@ document.addEventListener('DOMContentLoaded', function() {
             })
             .catch(error => {
                 setSyncActionsBusy(false);
+                usersView.setBusy(false);
                 syncAllUsersStatus.textContent = t('user_vo', 'Error:') + ' ' + error;
                 syncAllUsersStatus.className = 'sync-status error';
             });
         });
     }
 
-    // Mutual exclusion between Full Resync, Sync All Users, and Sync All
-    // Groups (plus their shortcuts) - avoids overlapping admin-triggered
+    // Mutual exclusion between Full Resync, Sync All Users, Sync Selected
+    // Users, and Sync All Groups (plus their shortcuts) - avoids overlapping admin-triggered
     // syncs. Does not cover "Sync Selected Groups" or per-row sync buttons,
     // or the nightly cron/sweep.
     function setSyncActionsBusy(busy) {
-        ['full-resync', 'sync-all-users', 'sync-all-groups', 'sync-all-users-shortcut', 'sync-all-groups-shortcut'].forEach(function(id) {
+        ['full-resync', 'sync-all-users', 'sync-all-groups', 'sync-all-users-shortcut', 'sync-all-groups-shortcut', 'sync-selected-users-btn'].forEach(function(id) {
             const el = document.getElementById(id);
             if (el) {
                 el.disabled = busy;
@@ -1514,6 +1529,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // Pre-provision user accounts
     const searchVOUsersBtn = document.getElementById('search-vo-users-btn');
+    let latestSearch = 0;
     if (searchVOUsersBtn) {
         searchVOUsersBtn.addEventListener('click', function() {
             const searchTerm = document.getElementById('vo-user-search').value.trim();
@@ -1528,6 +1544,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 searchWarning.style.display = 'none';
             }
 
+            const search = ++latestSearch;
             searchVOUsersBtn.disabled = true;
             searchStatus.textContent = t('user_vo', 'Searching...');
             searchStatus.className = 'sync-status';
@@ -1543,6 +1560,9 @@ document.addEventListener('DOMContentLoaded', function() {
             })
             .then(response => response.json())
             .then(data => {
+                if (search !== latestSearch) {
+                    return;
+                }
                 searchVOUsersBtn.disabled = false;
                 if (data.success) {
                     displayVOUserSearchResults(data);
@@ -1555,6 +1575,9 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
             })
             .catch(error => {
+                if (search !== latestSearch) {
+                    return;
+                }
                 searchVOUsersBtn.disabled = false;
                 searchStatus.textContent = t('user_vo', 'Error:') + ' ' + error;
                 searchStatus.className = 'sync-status error';
@@ -1562,7 +1585,16 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
+    // Repeats the search after a change, unless its results are hidden.
+    function refreshVOUserSearch() {
+        if (document.getElementById('vo-user-search-results').style.display !== 'none') {
+            searchVOUsersBtn.click();
+        }
+    }
+
     document.getElementById('hide-vo-user-search')?.addEventListener('click', function() {
+        latestSearch++; // drops the answer to a search still running
+        searchVOUsersBtn.disabled = false;
         document.getElementById('vo-user-search-results').style.display = 'none';
         document.getElementById('vo-user-search-warning').style.display = 'none';
         document.getElementById('search-vo-users-status').textContent = '';
@@ -1659,7 +1691,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         t('user_vo', "Account '{username}' created successfully", { username: data.nc_username })
                     );
                     // Refresh search results
-                    document.getElementById('search-vo-users-btn').click();
+                    refreshVOUserSearch();
                 } else {
                     OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + data.error, { type: 'error' });
                     button.disabled = false;
@@ -1720,7 +1752,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     OC.Notification.showTemporary(t('user_vo', 'Bulk account creation completed'));
 
                     // Refresh search results
-                    setTimeout(() => document.getElementById('search-vo-users-btn').click(), 1000);
+                    setTimeout(refreshVOUserSearch, 1000);
                 } else {
                     bulkCreateStatus.textContent = t('user_vo', 'Error:') + ' ' + (data.error || 'Unknown error');
                     bulkCreateStatus.className = 'sync-status error';
@@ -1767,7 +1799,8 @@ document.addEventListener('DOMContentLoaded', function() {
             }
 
             // Use unified status area
-            syncSelectedBtn.disabled = true;
+            setSyncActionsBusy(true);
+            usersView.setBusy(true);
             syncAllUsersStatus.textContent = t('user_vo', 'Syncing {count} user(s)...', {count: selectedUids.length});
             syncAllUsersStatus.className = 'sync-status syncing';
 
@@ -1786,7 +1819,8 @@ document.addEventListener('DOMContentLoaded', function() {
             })
             .then(response => response.json())
             .then(data => {
-                syncSelectedBtn.disabled = false;
+                setSyncActionsBusy(false);
+                usersView.setBusy(false);
 
                 if (data.success) {
                     const summary = data.summary;
@@ -1866,7 +1900,8 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
             })
             .catch(error => {
-                syncSelectedBtn.disabled = false;
+                setSyncActionsBusy(false);
+                usersView.setBusy(false);
                 syncAllUsersStatus.textContent = t('user_vo', 'Error: {error}', {error: error.message});
                 syncAllUsersStatus.className = 'sync-status error';
                 OC.Notification.showTemporary(t('user_vo', 'Failed to sync selected users: {error}', {error: error.message}));
@@ -2415,7 +2450,6 @@ document.addEventListener('DOMContentLoaded', function() {
                         t('user_vo', "Group '{name}' recreated successfully", { name: data.vo_group_name || data.nc_group_id })
                     );
 
-                    // nc_group_missing rows only appear in the managed view
                     groupsView.refresh();
                 } else {
                     OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + data.error, { type: 'error' });

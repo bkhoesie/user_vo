@@ -197,13 +197,63 @@ describe('interactive DOM wiring (jsdom integration - loads the real admin.js)',
 
         test('a group sync reloads an open list and leaves a hidden one hidden', async () => {
             answerAll();
-            await click('sync-all-groups');
-            expect(visible('groups-results')).toBe(false);
             await click('load-managed-groups');
             fetchMock.mockClear();
             await click('sync-all-groups');
             expect(callsTo('fetch-managed-groups').length).toBeGreaterThanOrEqual(1);
             expect(visible('groups-results')).toBe(true);
+
+            await click('load-managed-groups');
+            fetchMock.mockClear();
+            await click('sync-all-groups');
+            expect(callsTo('fetch-managed-groups')).toHaveLength(0);
+            expect(visible('groups-results')).toBe(false);
+        });
+
+        test('an outdated list is hidden if reloading it fails', async () => {
+            answerAll();
+            await click('load-managed-groups');
+            const reply = fetchMock.getMockImplementation();
+            fetchMock.mockImplementation(url => url.endsWith('fetch-managed-groups')
+                ? Promise.resolve({ json: () => Promise.resolve({ success: false, error: 'VO down' }) }) : reply(url));
+            await click('sync-all-groups');
+            expect([visible('groups-results'), highlighted('load-managed-groups')]).toEqual([false, false]);
+            expect(document.getElementById('groups-status').textContent).toContain('VO down');
+        });
+
+        test('an open table can be hidden while the other one loads', async () => {
+            answerAll();
+            await click('view-local-data');
+            const reply = fetchMock.getMockImplementation();
+            fetchMock.mockImplementation(url => url.endsWith('preview-vo-users') ? new Promise(() => {}) : reply(url));
+            await click('view-user-metadata');
+            await click('view-local-data');
+            expect(visible('user-sync-results')).toBe(false);
+            expect(document.getElementById('view-user-metadata').disabled).toBe(false);
+            expect(document.getElementById('sync-all-users-status').textContent).toBe('');
+        });
+
+        test('the user tables cannot be switched during a sync', async () => {
+            answerAll();
+            await click('view-local-data');
+            document.querySelector('.sync-user-checkbox').checked = true;
+            fetchMock.mockImplementation(() => new Promise(() => {}));
+            await click('sync-selected-users-btn');
+            expect(['view-local-data', 'view-user-metadata', 'sync-all-users'].map(id => document.getElementById(id).disabled)).toEqual([true, true, true]);
+            expect(visible('user-sync-results')).toBe(true);
+        });
+
+        test('hidden search results stay hidden when a running search answers', async () => {
+            const pending = [];
+            fetchMock.mockImplementation(() => new Promise(resolve => pending.push(resolve)));
+            document.getElementById('vo-user-search-results').style.display = 'block';
+            await click('search-vo-users-btn');
+            await click('hide-vo-user-search');
+            pending.forEach(resolve => resolve({ json: () => Promise.resolve({ success: true, count: 0, users: [], results: [] }) }));
+            await settle();
+            expect(visible('vo-user-search-results')).toBe(false);
+            expect(document.getElementById('search-vo-users-btn').disabled).toBeFalsy();
+            expect(document.getElementById('search-vo-users-status').textContent).toBe('');
         });
 
         test('sync results can be hidden, and hidden users are not left selected', async () => {
