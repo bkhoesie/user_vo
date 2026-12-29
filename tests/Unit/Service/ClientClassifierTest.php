@@ -73,6 +73,8 @@ class ClientClassifierTest extends TestCase {
 			['Microsoft-WebDAV-MiniRedir/10.0.19045', 'other', 'windows', null],
 			['Microsoft Outlook Kalender', 'other', 'unknown', null],
 			['DAVx⁵', 'dav', 'android', null],
+			['Mozilla/5.0 (iPad; CPU OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 DuckDuckGo/7 Safari/605.1.15', 'browser', 'ios', 'other'],
+			['Mozilla/5.0 (Linux; Android 12; HUAWEI P30 lite New Edition Build/HUAWEIMAR-LX1B; HMSCore 6.13.0.302; GMSCore 24.02) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/99.0 Mobile Safari/537.36', 'browser', 'android', 'other'],
 			// Named by Nextcloud
 			['QR Code login', 'qrcode', 'unknown', null],
 			['QR-Code-Anmeldung', 'qrcode', 'unknown', null],
@@ -127,6 +129,9 @@ class ClientClassifierTest extends TestCase {
 			'DAVx5/4.4.5-ose (at.bitfire.davdroid)' => 'DAVx5',
 			'iOS/17.5 (21F79) accountsd/1.0' => 'iOS accountsd',
 			'NewClient/1.2.3 (Something)' => 'NewClient',
+			'Microsoft Office/16.0 (Windows NT 10.0; Microsoft Outlook 16.0)' => 'Microsoft Office',
+			'eM Client/9.2.2093.0' => 'eM Client',
+			'DAVx⁵' => 'DAVx⁵',
 			'QR-Code-Anmeldung' => 'QR Code login',
 			'unknown browser' => 'unknown browser',
 			// The member may have typed these

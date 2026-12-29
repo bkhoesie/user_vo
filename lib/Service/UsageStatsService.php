@@ -59,7 +59,7 @@ class UsageStatsService {
         foreach (ClientClassifier::APPS as $app) {
             $prefixes[] = 'app_' . $app;
         }
-        // Active by last login only: logged out, or a client using the account password without cookies.
+        // Active by last login only: logged out, session expired, or a client using the account password without cookies.
         $prefixes[] = 'app_unknown';
         foreach (ClientClassifier::SYSTEMS as $system) {
             $prefixes[] = 'system_' . $system;
@@ -123,7 +123,9 @@ class UsageStatsService {
         }
 
         foreach (self::PERIOD_DAYS as $days) {
-            $seen['app_unknown_' . $days . 'd'] = array_diff_key($seen['active_' . $days . 'd'] ?? [], $seen['known_' . $days . 'd'] ?? []);
+            $unknown = array_diff_key($seen['active_' . $days . 'd'] ?? [], $seen['known_' . $days . 'd'] ?? []);
+            $seen['app_unknown_' . $days . 'd'] = $unknown;
+            $seen['system_unknown_' . $days . 'd'] = ($seen['system_unknown_' . $days . 'd'] ?? []) + $unknown;
         }
 
         $stats = [];

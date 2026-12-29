@@ -441,6 +441,9 @@ function renderUsageStats(stats, recorded, recordingEnabled) {
 
 // Helper function to render the client names and how each is counted
 function renderClientNames(clients) {
+    if (clients.length === 0) {
+        return '<p>' + escapeHtml(t('user_vo', 'No clients in the last 30 days. Members in the app row "Unknown" have none that Nextcloud still knows.')) + '</p>';
+    }
     const labels = {};
     usageStatsSections().forEach(([, prefix, entries]) => entries.forEach(([key, label]) => {
         labels[prefix + key] = label;
@@ -453,7 +456,7 @@ function renderClientNames(clients) {
         '<td>' + escapeHtml(labels['system_' + client.system]) + '</td>' +
         '<td>' + escapeHtml(String(client.logins)) + '</td></tr>').join('');
 
-    return '<p>' + escapeHtml(t('user_vo', 'Clients used in the last 30 days and how they are counted. Only program names are shown, without devices or members, and nothing here is saved.')) + '</p>' +
+    return '<p>' + escapeHtml(t('user_vo', 'Clients used in the last 30 days and how they are counted. Only program names are shown, not whose they are, and nothing here is saved.')) + '</p>' +
         '<table class="vo-groups-table"><thead><tr>' +
         [t('user_vo', 'Client name'), t('user_vo', 'Counted as'), t('user_vo', 'System'), t('user_vo', 'Logins')]
             .map(label => '<th>' + escapeHtml(label) + '</th>').join('') +

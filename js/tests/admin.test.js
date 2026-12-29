@@ -377,6 +377,10 @@ describe('renderUsageStats', () => {
 });
 
 describe('renderClientNames', () => {
+    test('says so when there are no clients', () => {
+        expect(renderClientNames([])).toContain('No clients in the last 30 days');
+    });
+
     test('shows the name, how it is counted and the number of logins', () => {
         const html = renderClientNames([
             { name: '<b>x</b> Firefox/x', app: 'browser', system: 'windows', browser: 'firefox', logins: 7 },

@@ -30,8 +30,8 @@ class ClientClassifier {
 
     /**
      * Only the program names in a client's name, for checking how clients are
-     * counted. Built from the parts known to be harmless, not by removing
-     * personal ones: members can type any name for an app password.
+     * counted. Members can type any name for an app password, so only names
+     * that look like a program with a version are used ("Evas-Handy/2.0" too).
      *
      * @return ?string null if the member may have chosen the name
      */
@@ -40,8 +40,9 @@ class ClientClassifier {
         if (preg_match('/ (\((?:(?:Talk )?Desktop Client - (?:' . $systems . ')|(?:Nextcloud )?Talk(?: - (?:' . $systems . '))?|Nextcloud iOS|Android)\)?)$/', $name, $matches) === 1) {
             return '… ' . $matches[1];
         }
-        if ($name === 'unknown' || $name === 'unknown browser') {
-            return $name; // Nextcloud's names for a login without a User-Agent
+        // Nextcloud's names for a login without a User-Agent, and DAVx5's own name
+        if (preg_match('/^(?:unknown(?: browser)?|DAV(?:x5|x⁵|droid))$/Du', $name) === 1) {
+            return $name;
         }
         if ($this->app($name) === 'qrcode') {
             return 'QR Code login';
@@ -51,8 +52,8 @@ class ClientClassifier {
         $programs = (string)preg_replace(['/\((?:[^()]++|(?R))*+\)/', '/\(.*$/'], ' ', $name);
         if (str_starts_with($name, 'Mozilla/5.0 (')) {
             $programs = (string)preg_replace(['/^Mozilla/', '/\/\S*/', '/ v?\d\S*/'], '', $programs);
-        } elseif (preg_match('/^[\w+.-]+\/v?\d+\.\d/', $name) === 1) {
-            preg_match_all('/(?<!\S)([\w+.-]+)\/v?\d+\.\d/', $programs, $matches);
+        } elseif (preg_match('/^(?:Microsoft |eM )?[\w+.-]+\/v?\d+\.\d/', $name) === 1) {
+            preg_match_all('/(?<!\S)((?:Microsoft |eM )?[\w+.-]+)\/v?\d+\.\d/', $programs, $matches);
             $programs = implode(' ', $matches[1]);
         } else {
             return null;
@@ -73,7 +74,8 @@ class ClientClassifier {
             preg_match('/^Mozilla\/5\.0 \(Android[^()]*\) (?:Mobile )?(?:Nextcloud|ownCloud)-android|. \(Android\)$/i', $name) === 1 => 'android',
             preg_match('/^Mozilla\/5\.0 \(iOS\) (?:Nextcloud|ownCloud)-iOS|\(Nextcloud iOS\)$|^Nextcloud\/.* iOS [\d.]+\) Alamofire\//i', $name) === 1 => 'ios',
             preg_match('/^DAV(?:x5|x⁵|droid)(?:\/|$)|\bThunderbird\/|\b(?:accountsd|dataaccessd|remindd|CalendarAgent|AddressBookCore|Evolution|CalDavSynchronizer|vdirsyncer)\//u', $name) === 1 => 'dav',
-            preg_match('/^Mozilla\/5\.0 \(.*(?:Gecko\/|AppleWebKit\/)/', $name) === 1 => 'browser',
+            // A long phone model can push the engine past the cut.
+            preg_match('/^Mozilla\/5\.0 \(.*(?:Gecko\/|AppleWebKit\/|…$)/', $name) === 1 => 'browser',
             // Nextcloud's own name for a login by QR code without a one-time token, in the
             // member's language ("QR-Code-Anmeldung"): the phone app behind it is unknown.
             preg_match('/\bQR/u', $name) === 1 => 'qrcode',
@@ -106,7 +108,7 @@ class ClientClassifier {
     private function browser(string $name): string {
         return match (true) {
             preg_match('/\b(?:Edge|Edg|EdgA|EdgiOS)\/|\bE(?:d(?:ge?A?)?)?…$/u', $name) === 1 => 'edge',
-            preg_match('/\b(?:OPR|SamsungBrowser|Vivaldi|YaBrowser|DuckDuckGo|Ddg)\/|Safari\/[\d.]+ (?:O(?:PR?)?|V[ivald]*)…$/u', $name) === 1 => 'other',
+            preg_match('/\b(?:OPR|SamsungBrowser|Vivaldi|YaBrowser|DuckDuckGo|Ddg)\/|Safari\/[\d.]+ (?:O(?:PR?)?|V[ivald]*)…$|\bDu[uckDGo]*…$/u', $name) === 1 => 'other',
             preg_match('/\b(?:Firefox|FxiOS)\//', $name) === 1 => 'firefox',
             // Android in-app browsers put "Version/4.0" before a "Chrome/" that may be cut off.
             preg_match('/\b(?:Chrome|CriOS)\/|Android.*AppleWebKit\//', $name) === 1 => 'chrome',

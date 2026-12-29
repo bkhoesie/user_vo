@@ -157,13 +157,16 @@ class UsageStatsServiceTest extends TestCase {
 		$this->assertEquals([
 			'active_7d' => 1, 'active_30d' => 1,
 			'app_unknown_7d' => 1, 'app_unknown_30d' => 1,
+			'system_unknown_7d' => 1, 'system_unknown_30d' => 1,
 		], $this->nonZero());
 
 		// An app used within the period makes the member known there.
 		$this->token('teststats1', self::ANDROID, self::NOW - 20 * self::DAY);
 		$stats = $this->nonZero();
 		$this->assertSame(1, $stats['app_unknown_7d']);
+		$this->assertSame(1, $stats['system_unknown_7d']);
 		$this->assertArrayNotHasKey('app_unknown_30d', $stats);
+		$this->assertArrayNotHasKey('system_unknown_30d', $stats);
 	}
 
 	public function testAccountsDifferingInCaseAreOneMember(): void {

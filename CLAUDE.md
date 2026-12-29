@@ -622,13 +622,14 @@ from retention).
 `oc_authtoken` (read directly, no public API lists all tokens) plus each member's last login.
 `ClientClassifier` maps a token's name to those categories. `DailyStatsJob` checks every 15 minutes and saves
 one snapshot per UTC day in `user_vo_daily_stats` (day, metric, value) unless `enable_daily_stats`
-is `false`; rows are kept forever. The snapshot is taken on the first cron run after midnight UTC
-and dated the day that just ended; its periods count back from midnight. If cron doesn't run within
+is `false`; rows are kept forever. The snapshot is taken shortly after midnight UTC (up to about
+20 minutes with cron every 5) and dated the day that just ended; its periods count back from midnight. If cron doesn't run within
 2 hours, the day is skipped, because the new day's activity would distort it.
 
 - **Privacy:** only totals are stored. The "Show Client Names" list shows names only after
-  `ClientClassifier::anonymize()`, never with a uid. It builds the text from known program names and
-  hides the rest; keep it that way instead of removing personal parts from the raw name.
+  `ClientClassifier::anonymize()`, never with a uid. It picks out program names and hides the rest;
+  keep it that way instead of removing personal parts from the raw name. Accepted: a typed name that
+  looks like a program with a version (`Evas-Handy/2.0`) is shown, so that unlisted apps can be spotted.
   Never add uids or raw client names.
 - **Periods are stored, not derivable:** distinct members over 30 days can't be computed from daily
   counts, so a new period or category only has data from the day it is added.
@@ -638,8 +639,9 @@ and dated the day that just ended; its periods count back from midnight. If cron
   - Browser and system counts are too low for every period: core deletes browser sessions on logout
     or after `session_lifetime`/`remember_login_cookie_lifetime`. The overall active counts can be
     slightly low too, since `lastLogin` is the date of the login, not of the session's last use.
-    `app_unknown_*` counts members active by last login only (logged out, or a client that sends the
-    account password without keeping cookies); they have no system or browser row.
+    `app_unknown_*` counts members active by last login only (logged out, session expired, or a client
+    that sends the account password without keeping cookies). They are in `system_unknown_*` too, but in
+    no browser row.
   - Members first active between midnight and the snapshot (normally minutes, at most 2 hours) count
     for the day before, because a token only has its latest activity.
   - Hand-made or renamed app passwords, and clients `ClientClassifier` doesn't list, count as
@@ -649,7 +651,8 @@ and dated the day that just ended; its periods count back from midnight. If cron
     default in Nextcloud 33, on in 34); `app_qrcode_*` counts them. The token's name is translated, and a few languages (Turkish, Chinese) don't write "QR": "other".
   - Core sets a token's activity when creating it, so an app password or QR code nobody used counts
     for up to 30 days.
-  - Edge and Opera on Android can count as Chrome, when core cuts off the end of a long name.
+  - When core cuts off the end of a long name, Edge and Opera on Android can count as Chrome, and
+    DuckDuckGo on iPhones as Safari.
   - Hand-made app passwords with a word starting with "QR" count as QR code logins, and tokens core
     creates for webhooks count as activity of the user they belong to.
   - Talk on phones doesn't name the system, so a phone not called iPhone or iPad counts as Android.
