@@ -1764,22 +1764,22 @@ document.addEventListener('DOMContentLoaded', function() {
                     });
                     bulkCreateStatus.textContent = message;
                     bulkCreateStatus.className = 'sync-status success';
-                    OC.Notification.showTemporary(t('user_vo', 'Bulk account creation completed'));
+                    OC.Notification.showTemporary(t('user_vo', 'Bulk account creation completed') + ' - ' + message);
 
                     // Refresh search results
                     setTimeout(refreshVOUserSearch, 1000);
                 } else {
-                    bulkCreateStatus.textContent = t('user_vo', 'Error:') + ' ' + (data.error || 'Unknown error');
-                    bulkCreateStatus.className = 'sync-status error';
+                    throw data.error || 'Unknown error';
                 }
             })
             .catch(error => {
                 bulkCreateBtn.disabled = false;
                 bulkCreateStatus.textContent = t('user_vo', 'Error:') + ' ' + error;
                 bulkCreateStatus.className = 'sync-status error';
+                OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + error, { type: 'error' });
             })
             .finally(() => {
-                // The results were hidden meanwhile: don't show this next to those of a later search.
+                // Hidden meanwhile: don't show this next to a later search, the notification is enough.
                 if (document.getElementById('vo-user-search-results').style.display === 'none') {
                     bulkCreateStatus.textContent = '';
                 }

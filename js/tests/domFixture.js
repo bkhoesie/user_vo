@@ -51,6 +51,7 @@ const BUTTON_ELEMENT_IDS = new Set([
     'sync-all-users-shortcut', 'sync-all-groups-shortcut', 'load-usage-stats', 'load-client-names',
     'load-all-vo-groups', 'load-managed-groups', 'view-local-data', 'view-user-metadata', 'scan-duplicates',
     'load-audit-log', 'clear-audit-log', 'hide-vo-user-search',
+    'search-vo-users-btn', 'sync-selected-users-btn', 'bulk-create-accounts-btn',
 ]);
 
 function buildFixtureHtml() {

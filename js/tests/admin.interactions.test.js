@@ -281,6 +281,23 @@ describe('interactive DOM wiring (jsdom integration - loads the real admin.js)',
             expect(visible('user-sync-results')).toBe(true);
         });
 
+        test('a failed bulk creation is reported even if the results were hidden', async () => {
+            const pending = [];
+            fetchMock.mockImplementation(() => new Promise(resolve => pending.push(resolve)));
+            window.confirm = () => true;
+            const messages = [];
+            window.OC.Notification.showTemporary = message => messages.push(message);
+            document.getElementById('vo-user-search-list').innerHTML =
+                '<input type="checkbox" class="vo-user-checkbox" data-vo-user-id="1" checked>';
+            document.getElementById('vo-user-search-results').style.display = 'block';
+            await click('bulk-create-accounts-btn');
+            await click('hide-vo-user-search');
+            pending.forEach(resolve => resolve({ json: () => Promise.resolve({ success: false, error: 'VO down' }) }));
+            await settle();
+            expect(messages.join()).toContain('VO down');
+            expect(document.getElementById('bulk-create-status').textContent).toBe('');
+        });
+
         test('hidden search results stay hidden when a running search answers', async () => {
             const pending = [];
             fetchMock.mockImplementation(() => new Promise(resolve => pending.push(resolve)));
