@@ -384,7 +384,7 @@ describe('renderClientNames', () => {
         ]);
         expect(html).toContain('&lt;b&gt;x&lt;/b&gt; Firefox/x');
         expect(html).toContain('<td>Browser: Firefox</td><td>Windows</td><td>7</td>');
-        expect(html).toContain('Named by the member (not shown)');
+        expect(html).toContain('Not shown (may be chosen by the member)');
         expect(html).not.toContain('undefined');
     });
 });

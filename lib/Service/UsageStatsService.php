@@ -59,7 +59,7 @@ class UsageStatsService {
         foreach (ClientClassifier::APPS as $app) {
             $prefixes[] = 'app_' . $app;
         }
-        // Active by last login only: the session, and with it the app, is gone.
+        // Active by last login only: logged out, or a client using the account password without cookies.
         $prefixes[] = 'app_unknown';
         foreach (ClientClassifier::SYSTEMS as $system) {
             $prefixes[] = 'system_' . $system;

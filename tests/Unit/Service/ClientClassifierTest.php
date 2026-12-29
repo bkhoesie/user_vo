@@ -108,32 +108,44 @@ class ClientClassifierTest extends TestCase {
 		}
 	}
 
-	public function testAnonymizedNamesHaveNoDeviceNames(): void {
+	public function testOnlyProgramNamesAreShown(): void {
 		$cases = [
 			'Max-PC (Desktop Client - Windows)' => '… (Desktop Client - Windows)',
 			'my-pc (Talk Desktop Client - Windows)' => '… (Talk Desktop Client - Windows)',
+			'my-pc (Nextcloud Talk - macOS)' => '… (Nextcloud Talk - macOS)',
 			'iPhone von Max (Nextcloud iOS)' => '… (Nextcloud iOS)',
 			'iPhone von Max (Nextcloud Talk' => '… (Nextcloud Talk',
 			'Samsung SM-G991B (Android)' => '… (Android)',
-			'Mozilla/5.0 (Android) Nextcloud-android/3.30.0' => 'Mozilla/5.0 (Android) Nextcloud-android/x',
-			'DAVx5/4.4.5-ose (at.bitfire.davdroid)' => 'DAVx5/x-ose (at.bitfire.davdroid)',
-			'NewClient/1.2.3 (Something)' => 'NewClient/x (Something)',
-			'Mozilla/5.0 (Linux; Android 13; SM-G991B Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko)'
-				=> 'Mozilla/x (Linux; Android 13; …) AppleWebKit/x (KHTML, like Gecko)',
-			'Mozilla/5.0 (Linux; U; Android 9; de-de; Redmi Note 7 Build/PKQ1) AppleWebKit/537.36'
-				=> 'Mozilla/x (Linux; U; Android 9; …) AppleWebKit/x',
+			'Mozilla/5.0 (Android) Nextcloud-android/3.30.0' => 'Nextcloud-android',
+			'Mozilla/5.0 (Android) Nextcloud Talk v23.0.0' => 'Nextcloud Talk',
+			'Mozilla/5.0 (iOS) Nextcloud Notes/5.0.0' => 'Nextcloud Notes',
+			'Mozilla/5.0 (Windows) mirall/3.13.2stable-Win64 (build 20240723) (Nextcloud, windows-10.0.19045)' => 'mirall',
+			'Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:109.0) Gecko/20100101 Firefox/115.0' => 'Gecko Firefox',
+			'Mozilla/5.0 (Linux; Android 11; moto g(9) plus Build/RPA31.Q2-58-17; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.39' => 'AppleWebKit Version',
+			'Mozilla/5.0 (Linux; HarmonyOS; LIO-AN00) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/99.0 Mobile Safari/537.36' => 'AppleWebKit Chrome Mobile Safari',
+			'Mozilla/5.0 (Linux; Android 13; ' . str_repeat('SM-G991B ', 15) => null,
+			'DAVx5/4.4.5-ose (at.bitfire.davdroid)' => 'DAVx5',
+			'iOS/17.5 (21F79) accountsd/1.0' => 'iOS accountsd',
+			'NewClient/1.2.3 (Something)' => 'NewClient',
 			'QR-Code-Anmeldung' => 'QR Code login',
-			// May have been typed by the member
+			'unknown browser' => 'unknown browser',
+			// The member may have typed these
+			'NewClient/1.2 Handy von Eva' => 'NewClient',
 			'Max' => null,
-			'Handy (Max Muster)' => null,
 			'iPhone von Max' => null,
-			'Max QR (privat)' => 'QR Code login',
+			'Handy (Max Muster)' => null,
+			'Laptop (Nextcloud Max Muster)' => null,
+			'Handy (Talk Eva)' => null,
+			'iPhone (Max Nextcloud)' => null,
+			'Outlook (Client Buchhaltung Meier)' => null,
+			'PC (Desktop Client - Meier)' => null,
+			'Meier/2 Handy von Eva Meier' => null,
+			'Max.Muster/1' => null,
 			'' => null,
 		];
 
 		$classifier = new ClientClassifier();
 		foreach ($cases as $name => $expected) {
-			$expected = $expected === null ? null : str_replace('Mozilla/5.0', 'Mozilla/x', $expected);
 			$this->assertSame($expected, $classifier->anonymize(self::stored($name)), $name);
 		}
 	}

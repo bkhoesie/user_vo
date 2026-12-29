@@ -29,25 +29,36 @@ class ClientClassifier {
     }
 
     /**
-     * The name without anything personal, for checking how clients are counted:
-     * no host or device names, no phone models, versions as "x".
+     * Only the program names in a client's name, for checking how clients are
+     * counted. Built from the parts known to be harmless, not by removing
+     * personal ones: members can type any name for an app password.
      *
-     * @return ?string null if the member may have chosen the whole name
+     * @return ?string null if the member may have chosen the name
      */
     public function anonymize(string $name): ?string {
-        if (preg_match('/^Mozilla\/5\.0 \(|^[\w+.-]+\/v?\d/', $name) === 1) {
-            $name = (string)preg_replace('/(Android [\d.]+; )[^)]*/', '$1…', $name);
-            return (string)preg_replace('/\d+(?:[._]\d+)+|\d{5,}/', 'x', $name);
-        }
-        // "<host or device> (<client>)", see app()
-        if (preg_match('/ (\((?:[\w ]*(?:Client|Nextcloud|ownCloud|Talk)[\w ]*(?: - \w+)?|Android)\)?)$/', $name, $matches) === 1) {
+        $systems = 'Windows|Macintosh|macOS|Linux|FreeBSD';
+        if (preg_match('/ (\((?:(?:Talk )?Desktop Client - (?:' . $systems . ')|(?:Nextcloud )?Talk(?: - (?:' . $systems . '))?|Nextcloud iOS|Android)\)?)$/', $name, $matches) === 1) {
             return '… ' . $matches[1];
+        }
+        if ($name === 'unknown' || $name === 'unknown browser') {
+            return $name; // Nextcloud's names for a login without a User-Agent
         }
         if ($this->app($name) === 'qrcode') {
             return 'QR Code login';
         }
 
-        return null;
+        // The brackets of a User-Agent hold the system, phone model and build.
+        $programs = (string)preg_replace(['/\((?:[^()]++|(?R))*+\)/', '/\(.*$/'], ' ', $name);
+        if (str_starts_with($name, 'Mozilla/5.0 (')) {
+            $programs = (string)preg_replace(['/^Mozilla/', '/\/\S*/', '/ v?\d\S*/'], '', $programs);
+        } elseif (preg_match('/^[\w+.-]+\/v?\d+\.\d/', $name) === 1) {
+            preg_match_all('/(?<!\S)([\w+.-]+)\/v?\d+\.\d/', $programs, $matches);
+            $programs = implode(' ', $matches[1]);
+        } else {
+            return null;
+        }
+
+        return trim((string)preg_replace('/\s+/', ' ', $programs)) ?: null;
     }
 
     /**

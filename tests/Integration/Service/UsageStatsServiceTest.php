@@ -299,6 +299,7 @@ class UsageStatsServiceTest extends TestCase {
 		$this->auditLog = $this->createMock(AuditLogService::class);
 		$this->auditLog->expects($this->once())->method('log')
 			->with('config_changed', null, null, $this->stringContains('turned off'));
+		$this->controller(['enabled' => true])->saveSettings(); // on already: no entry
 		$this->controller(['enabled' => false])->saveSettings();
 	}
 

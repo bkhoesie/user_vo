@@ -389,7 +389,7 @@ function usageStatsSections() {
             ['dav', t('user_vo', 'Calendar/contacts (DAVx5, Thunderbird, ...)')],
             ['qrcode', t('user_vo', 'Phone app connected by QR code')],
             ['other', t('user_vo', 'Other apps and renamed app passwords')],
-            ['unknown', t('user_vo', 'Unknown (already logged out)')],
+            ['unknown', t('user_vo', 'Unknown (only the last login is known)')],
         ]],
         [t('user_vo', 'System'), 'system_', [
             ['windows', 'Windows'],
@@ -447,13 +447,13 @@ function renderClientNames(clients) {
     }));
     const rows = clients.map(client => '<tr>' +
         '<td>' + (client.name === null
-            ? '<em>' + escapeHtml(t('user_vo', 'Named by the member (not shown)')) + '</em>'
+            ? '<em>' + escapeHtml(t('user_vo', 'Not shown (may be chosen by the member)')) + '</em>'
             : escapeHtml(client.name)) + '</td>' +
         '<td>' + escapeHtml(labels['app_' + client.app] + (client.browser ? ': ' + labels['browser_' + client.browser] : '')) + '</td>' +
         '<td>' + escapeHtml(labels['system_' + client.system]) + '</td>' +
         '<td>' + escapeHtml(String(client.logins)) + '</td></tr>').join('');
 
-    return '<p>' + escapeHtml(t('user_vo', 'Clients used in the last 30 days and how they are counted. Device names, phone models and version numbers are removed, and nothing here is saved.')) + '</p>' +
+    return '<p>' + escapeHtml(t('user_vo', 'Clients used in the last 30 days and how they are counted. Only program names are shown, without devices or members, and nothing here is saved.')) + '</p>' +
         '<table class="vo-groups-table"><thead><tr>' +
         [t('user_vo', 'Client name'), t('user_vo', 'Counted as'), t('user_vo', 'System'), t('user_vo', 'Logins')]
             .map(label => '<th>' + escapeHtml(label) + '</th>').join('') +
@@ -2814,6 +2814,9 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         })
         .catch(error => {
+            if (request !== usageStatsRequest) {
+                return;
+            }
             OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + error, { type: 'error' });
         })
         .finally(() => {

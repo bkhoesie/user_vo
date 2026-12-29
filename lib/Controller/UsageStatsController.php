@@ -95,8 +95,11 @@ class UsageStatsController extends Controller {
 		if ($enabled === null || $this->request->getParam('enabled', '') === '') {
 			return new JSONResponse(['success' => false, 'error' => 'Missing or invalid value for "enabled"'], 400);
 		}
+		$changed = $enabled !== ($this->configService->get('enable_daily_stats', 'true') === 'true');
 		$this->configService->set('enable_daily_stats', $enabled ? 'true' : 'false');
-		$this->auditLogService->log('config_changed', null, null, 'Daily usage stats turned ' . ($enabled ? 'on' : 'off') . ' via admin interface');
+		if ($changed) {
+			$this->auditLogService->log('config_changed', null, null, 'Daily usage stats turned ' . ($enabled ? 'on' : 'off') . ' via admin interface');
+		}
 
 		return new JSONResponse(['success' => true]);
 	}

@@ -627,7 +627,8 @@ and dated the day that just ended; its periods count back from midnight. If cron
 2 hours, the day is skipped, because the new day's activity would distort it.
 
 - **Privacy:** only totals are stored. The "Show Client Names" list shows names only after
-  `ClientClassifier::anonymize()`, never with a uid; a name a member may have typed is not shown.
+  `ClientClassifier::anonymize()`, never with a uid. It builds the text from known program names and
+  hides the rest; keep it that way instead of removing personal parts from the raw name.
   Never add uids or raw client names.
 - **Periods are stored, not derivable:** distinct members over 30 days can't be computed from daily
   counts, so a new period or category only has data from the day it is added.
@@ -637,7 +638,8 @@ and dated the day that just ended; its periods count back from midnight. If cron
   - Browser and system counts are too low for every period: core deletes browser sessions on logout
     or after `session_lifetime`/`remember_login_cookie_lifetime`. The overall active counts can be
     slightly low too, since `lastLogin` is the date of the login, not of the session's last use.
-    `app_unknown_*` counts members active by last login only; they have no system or browser row.
+    `app_unknown_*` counts members active by last login only (logged out, or a client that sends the
+    account password without keeping cookies); they have no system or browser row.
   - Members first active between midnight and the snapshot (normally minutes, at most 2 hours) count
     for the day before, because a token only has its latest activity.
   - Hand-made or renamed app passwords, and clients `ClientClassifier` doesn't list, count as
