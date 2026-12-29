@@ -63,9 +63,9 @@ class ClientClassifier {
         return match (true) {
             preg_match('/iPhone|iPad|iPod|\(iOS\)|^iOS\//i', $name) === 1 => 'ios',
             preg_match('/Android|^DAV(?:x5|droid)/i', $name) === 1 => 'android',
-            stripos($name, 'Windows') !== false => 'windows',
+            preg_match('/Windows|^CalDavSynchronizer\//i', $name) === 1 => 'windows',
             preg_match('/Macintosh|MacBook|iMac|Mac[ +_]?OS/i', $name) === 1 => 'macos',
-            stripos($name, 'Linux') !== false => 'linux',
+            preg_match('/Linux|CrOS|^Evolution\//i', $name) === 1 => 'linux',
             default => 'unknown',
         };
     }
@@ -73,7 +73,7 @@ class ClientClassifier {
     private function browser(string $name): string {
         return match (true) {
             preg_match('/\b(?:Edge|Edg|EdgA|EdgiOS)\/|\bEd?g?…$/u', $name) === 1 => 'edge',
-            preg_match('/\b(?:OPR|SamsungBrowser|Vivaldi|YaBrowser)\/|Safari\/[\d.]+ (?:O|OP|OPR|V|Vi|Viv)…$/u', $name) === 1 => 'other',
+            preg_match('/\b(?:OPR|SamsungBrowser|Vivaldi|YaBrowser|DuckDuckGo|Ddg)\/|Safari\/[\d.]+ (?:O|OP|OPR|V|Vi|Viv)…$/u', $name) === 1 => 'other',
             preg_match('/\b(?:Firefox|FxiOS)\//', $name) === 1 => 'firefox',
             // Android in-app browsers put "Version/4.0" before a "Chrome/" that may be cut off.
             preg_match('/\b(?:Chrome|CriOS)\/|Android.*AppleWebKit\//', $name) === 1 => 'chrome',

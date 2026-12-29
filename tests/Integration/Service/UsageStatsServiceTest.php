@@ -256,7 +256,7 @@ class UsageStatsServiceTest extends TestCase {
 
 	public function testJobAndSettings(): void {
 		$configService = new ConfigService($this->config);
-		$job = new DailyStatsJob($this->time(), $configService, $this->service);
+		$job = new DailyStatsJob($this->time(), $configService, $this->service, $this->createMock(AuditLogService::class));
 		$run = fn () => $job->start($this->createMock(IJobList::class));
 		$days = fn () => $this->service->getRecordingStatus()['days'];
 		$before = $days();
@@ -278,6 +278,17 @@ class UsageStatsServiceTest extends TestCase {
 		$this->controller(['enabled' => false])->saveSettings();
 	}
 
+	public function testFailedSnapshotIsAudited(): void {
+		$service = $this->createMock(UsageStatsService::class);
+		$service->method('recordDailyStats')->willThrowException(new \RuntimeException('database gone'));
+		$auditLog = $this->createMock(AuditLogService::class);
+		$auditLog->expects($this->once())->method('log')
+			->with('daily_stats_failed', null, null, $this->stringContains('database gone'));
+
+		$job = new DailyStatsJob($this->time(), new ConfigService($this->config), $service, $auditLog);
+		$job->start($this->createMock(IJobList::class));
+	}
+
 	public function testInvalidSettingChangesNothing(): void {
 		foreach ([[], ['enabled' => ''], ['enabled' => 'maybe']] as $params) {
 			$this->assertSame(400, $this->controller($params)->saveSettings()->getStatus());
@@ -290,7 +301,7 @@ class UsageStatsServiceTest extends TestCase {
 
 	public function testRecordingIsOnByDefault(): void {
 		$before = $this->service->getRecordingStatus()['days'];
-		$job = new DailyStatsJob($this->time(), new ConfigService($this->config), $this->service);
+		$job = new DailyStatsJob($this->time(), new ConfigService($this->config), $this->service, $this->createMock(AuditLogService::class));
 		$job->start($this->createMock(IJobList::class));
 		$this->assertSame($before + 1, $this->service->getRecordingStatus()['days']);
 	}

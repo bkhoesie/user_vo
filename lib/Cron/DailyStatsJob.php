@@ -5,6 +5,7 @@ namespace OCA\UserVO\Cron;
 
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\BackgroundJob\TimedJob;
+use OCA\UserVO\Service\AuditLogService;
 use OCA\UserVO\Service\ConfigService;
 use OCA\UserVO\Service\UsageStatsService;
 
@@ -15,15 +16,18 @@ use OCA\UserVO\Service\UsageStatsService;
 class DailyStatsJob extends TimedJob {
     private ConfigService $configService;
     private UsageStatsService $usageStatsService;
+    private AuditLogService $auditLogService;
 
     public function __construct(
         ITimeFactory $time,
         ConfigService $configService,
-        UsageStatsService $usageStatsService
+        UsageStatsService $usageStatsService,
+        AuditLogService $auditLogService
     ) {
         parent::__construct($time);
         $this->configService = $configService;
         $this->usageStatsService = $usageStatsService;
+        $this->auditLogService = $auditLogService;
 
         $this->setInterval(15 * 60);
     }
@@ -33,6 +37,11 @@ class DailyStatsJob extends TimedJob {
             return;
         }
 
-        $this->usageStatsService->recordDailyStats();
+        try {
+            $this->usageStatsService->recordDailyStats();
+        } catch (\Throwable $e) {
+            $this->auditLogService->log('daily_stats_failed', null, null, 'Saving the daily usage stats failed: ' . $e->getMessage());
+            throw $e;
+        }
     }
 }

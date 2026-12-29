@@ -2812,6 +2812,9 @@ document.addEventListener('DOMContentLoaded', function() {
             .then(data => {
                 if (data.success) {
                     OC.Notification.showTemporary(t('user_vo', 'Daily stats setting saved'));
+                    if (usageStatsResults && usageStatsResults.style.display === 'block') {
+                        loadUsageStatsButton.click();
+                    }
                 } else {
                     failed(data.error || data.message || 'Unknown error');
                 }

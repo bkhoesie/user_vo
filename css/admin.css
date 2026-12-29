@@ -885,6 +885,7 @@
         border: 1px solid #444b58;
     }
 
+    .usage-stats-section h3,
     .user-sync-section h3,
     .user-sync-section h4 {
         color: #fff;
@@ -1001,6 +1002,7 @@
     border: 1px solid #444b58;
 }
 
+[data-theme-dark] .usage-stats-section h3,
 [data-theme-dark] .user-sync-section h3,
 [data-theme-dark] .user-sync-section h4 {
     color: #fff;

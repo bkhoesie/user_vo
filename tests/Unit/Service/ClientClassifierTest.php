@@ -47,6 +47,8 @@ class ClientClassifierTest extends TestCase {
 			['macOS/14.5 (23F79) dataaccessd/1.0', 'dav', 'macos', null],
 			['macOS/14.5 (23F79) AddressBookCore/2609.500.91', 'dav', 'macos', null],
 			['Mac+OS+X/10.15.7 (19H2) CalendarAgent/930.5.1', 'dav', 'macos', null],
+			['CalDavSynchronizer/4.4', 'dav', 'windows', null],
+			['Evolution/3.52.3', 'dav', 'linux', null],
 			// Browsers
 			['Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0', 'browser', 'windows', 'firefox'],
 			['Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0', 'browser', 'android', 'firefox'],
@@ -65,6 +67,8 @@ class ClientClassifierTest extends TestCase {
 			['Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15', 'browser', 'linux', 'other'],
 			// Cut off right after the "V" of "Version/4.0"
 			['Mozilla/5.0 (Linux; Android 13; ' . str_repeat('x', 42) . '; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.39 Mobile Safari/537.36', 'browser', 'android', 'chrome'],
+			['Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 'browser', 'linux', 'chrome'],
+			['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15 Ddg/18.1', 'browser', 'macos', 'other'],
 			// Named by Nextcloud
 			['QR Code login', 'qrcode', 'unknown', null],
 			['QR-Code-Anmeldung', 'qrcode', 'unknown', null],

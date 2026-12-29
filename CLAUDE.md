@@ -606,6 +606,7 @@ access this deployment does have (an admin-UI page here, or direct SQL/`occ`).
   no-op sync - see `GroupSyncService::syncSingleGroupFullLocked()`)
 - Sync failures (user data sync, group sync)
 - Config changes (which fields changed, never the password value)
+- Daily usage stats that couldn't be saved (`daily_stats_failed`)
 
 **Retention**: `AuditLogCleanupJob` runs nightly, deleting entries older than
 `audit_log_retention_days` (default 7, falls back to the default if set to 0 or negative).
@@ -644,6 +645,8 @@ and dated the day that just ended; its periods count back from midnight. If cron
   - Core sets a token's activity when creating it, so an app password or QR code nobody used counts
     for up to 30 days.
   - Edge and Opera on Android can count as Chrome, when core cuts off the end of a long name.
+  - Hand-made app passwords with a word starting with "QR" count as QR code logins, and tokens core
+    creates for webhooks count as activity of the user they belong to.
   - Talk on phones doesn't name the system, so a phone not called iPhone or iPad counts as Android.
 
 ## API Integration
