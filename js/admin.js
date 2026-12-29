@@ -478,6 +478,7 @@ function createViewSwitcher(views, { statusElement = null, onHide = null } = {})
     let shown = null;
     let loading = null;
     let busy = false;
+    let outdated = false; // the visible table, because of a change since it was loaded
     let latest = 0;
 
     const setStatus = (text, state) => {
@@ -497,8 +498,18 @@ function createViewSwitcher(views, { statusElement = null, onHide = null } = {})
         });
     }
 
+    // Its rows and buttons may refer to things that are gone, so they can't be used.
+    function setOutdated(value) {
+        outdated = value;
+        entries.forEach(([, view]) => {
+            view.results.inert = value;
+            view.results.style.opacity = value ? '0.5' : '';
+        });
+    }
+
     function show(name) {
         shown = name;
+        setOutdated(false);
         entries.forEach(([key, view]) => {
             view.results.style.display = name !== null && views[name].results === view.results ? 'block' : 'none';
             view.button.classList.toggle('primary', key === name);
@@ -516,8 +527,7 @@ function createViewSwitcher(views, { statusElement = null, onHide = null } = {})
         }
     }
 
-    // hideOnError: the visible table is outdated, so don't leave it standing.
-    function load(name, hideOnError = false) {
+    function load(name) {
         const request = ++latest;
         setLoading(name);
         setStatus(views[name].status || '', 'syncing');
@@ -543,7 +553,7 @@ function createViewSwitcher(views, { statusElement = null, onHide = null } = {})
         })
         .catch(error => {
             if (request === latest) {
-                if (hideOnError) {
+                if (outdated) {
                     hide();
                 }
                 setStatus(t('user_vo', 'Error:') + ' ' + error, 'error');
@@ -581,8 +591,11 @@ function createViewSwitcher(views, { statusElement = null, onHide = null } = {})
         },
         /** Reloads the visible table, or only the given one; does nothing if it is hidden. */
         refresh(name = null) {
+            if (shown !== null && (name === null || name === shown)) {
+                setOutdated(true);
+            }
             if (name === null ? loading || shown : name === loading || name === shown) {
-                load(loading || shown, true);
+                load(loading || shown);
             }
         }
     };
@@ -1598,6 +1611,7 @@ document.addEventListener('DOMContentLoaded', function() {
         document.getElementById('vo-user-search-results').style.display = 'none';
         document.getElementById('vo-user-search-warning').style.display = 'none';
         document.getElementById('search-vo-users-status').textContent = '';
+        document.getElementById('bulk-create-status').textContent = '';
     });
 
     const voUserSearchInput = document.getElementById('vo-user-search');

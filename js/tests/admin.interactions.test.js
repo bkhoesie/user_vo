@@ -221,6 +221,23 @@ describe('interactive DOM wiring (jsdom integration - loads the real admin.js)',
             expect(document.getElementById('groups-status').textContent).toContain('VO down');
         });
 
+        test('an outdated list is hidden if loading the other one fails instead', async () => {
+            answerAll();
+            await click('load-managed-groups');
+            const reply = fetchMock.getMockImplementation();
+            fetchMock.mockImplementation(url => {
+                if (url.endsWith('fetch-managed-groups')) {
+                    return new Promise(() => {});
+                }
+                return url.endsWith('fetch-all-vo-groups')
+                    ? Promise.resolve({ json: () => Promise.resolve({ success: false, error: 'VO down' }) }) : reply(url);
+            });
+            await click('sync-all-groups');
+            expect([visible('groups-results'), document.getElementById('groups-results').inert]).toEqual([true, true]);
+            await click('load-all-vo-groups');
+            expect([visible('groups-results'), document.getElementById('groups-results').inert]).toEqual([false, false]);
+        });
+
         test('an open table can be hidden while the other one loads', async () => {
             answerAll();
             await click('view-local-data');
