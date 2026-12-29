@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   browsers. The numbers are saved once per day (totals only, can be turned off) and can be
   downloaded as CSV. A list of the anonymized client names shows how each is counted
 
+### Changed
+- Clicking the button of an open table on the admin page hides it again; the open table's button is
+  highlighted
+
 ### Fixed
 - App passwords and desktop/mobile client logins no longer stop working after VereinOnline was
   briefly unreachable; clients get a temporary error and retry instead of needing a new login.

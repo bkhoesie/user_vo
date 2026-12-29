@@ -800,6 +800,11 @@
     margin-left: 10px;
 }
 
+/* After the states above, which set display */
+.sync-status:empty {
+    display: none;
+}
+
 .vo-users-table {
     width: 100%;
     margin-top: 15px;

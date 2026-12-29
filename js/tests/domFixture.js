@@ -20,6 +20,7 @@ const path = require('path');
 // only breaks a test that touches the newly-added ID, not silently - Jest
 // still exists to catch a hard null-reference crash.
 const ELEMENT_IDS = [
+    'audit-log-list', 'audit-log-results', 'load-audit-log', 'clear-audit-log', 'hide-vo-user-search',
     'all-users-list', 'all-users-results', 'api-password', 'api-url', 'api-username',
     'bulk-create-accounts-btn', 'bulk-create-groups', 'bulk-create-status', 'bulk-delete-groups',
     'bulk-sync-groups', 'clear-config', 'collapse-all-groups', 'config-message-admin',
@@ -48,6 +49,8 @@ const ELEMENT_IDS = [
 const BUTTON_ELEMENT_IDS = new Set([
     'full-resync', 'sync-all-users', 'sync-all-groups',
     'sync-all-users-shortcut', 'sync-all-groups-shortcut', 'load-usage-stats', 'load-client-names',
+    'load-all-vo-groups', 'load-managed-groups', 'view-local-data', 'view-user-metadata', 'scan-duplicates',
+    'load-audit-log', 'clear-audit-log', 'hide-vo-user-search',
 ]);
 
 function buildFixtureHtml() {
