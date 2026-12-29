@@ -41,8 +41,8 @@ class ClientClassifier {
             preg_match('/^Mozilla\/5\.0 \(iOS\) (?:Nextcloud|ownCloud)-iOS|\(Nextcloud iOS\)$|^Nextcloud\/.* iOS [\d.]+\) Alamofire\//i', $name) === 1 => 'ios',
             preg_match('/^DAV(?:x5|droid)(?:\/|$)|\bThunderbird\/|\b(?:accountsd|dataaccessd|remindd|CalendarAgent|AddressBookCore|Evolution|CalDavSynchronizer|vdirsyncer)\//', $name) === 1 => 'dav',
             preg_match('/^Mozilla\/5\.0 \(.*(?:Gecko\/|AppleWebKit\/)/', $name) === 1 => 'browser',
-            // Nextcloud 33 and newer name logins by QR code themselves, in the member's
-            // language ("QR-Code-Anmeldung"), so the phone app behind them is unknown.
+            // Nextcloud's own name for a login by QR code without a one-time token, in the
+            // member's language ("QR-Code-Anmeldung"): the phone app behind it is unknown.
             preg_match('/\bQR/u', $name) === 1 => 'qrcode',
             default => 'other',
         };
@@ -61,11 +61,11 @@ class ClientClassifier {
         }
 
         return match (true) {
-            preg_match('/iPhone|iPad|iPod|\(iOS\)|^iOS\//', $name) === 1 => 'ios',
-            preg_match('/Android|^DAV(?:x5|droid)/', $name) === 1 => 'android',
-            str_contains($name, 'Windows') => 'windows',
-            preg_match('/Macintosh|Mac[ +_]?OS/i', $name) === 1 => 'macos',
-            str_contains($name, 'Linux') => 'linux',
+            preg_match('/iPhone|iPad|iPod|\(iOS\)|^iOS\//i', $name) === 1 => 'ios',
+            preg_match('/Android|^DAV(?:x5|droid)/i', $name) === 1 => 'android',
+            stripos($name, 'Windows') !== false => 'windows',
+            preg_match('/Macintosh|MacBook|iMac|Mac[ +_]?OS/i', $name) === 1 => 'macos',
+            stripos($name, 'Linux') !== false => 'linux',
             default => 'unknown',
         };
     }
@@ -73,11 +73,11 @@ class ClientClassifier {
     private function browser(string $name): string {
         return match (true) {
             preg_match('/\b(?:Edge|Edg|EdgA|EdgiOS)\/|\bEd?g?…$/u', $name) === 1 => 'edge',
-            preg_match('/\b(?:OPR|SamsungBrowser|Vivaldi|YaBrowser)\/|\b(?:O|OP|OPR|V|Vi|Viv)…$/u', $name) === 1 => 'other',
+            preg_match('/\b(?:OPR|SamsungBrowser|Vivaldi|YaBrowser)\/|Safari\/[\d.]+ (?:O|OP|OPR|V|Vi|Viv)…$/u', $name) === 1 => 'other',
             preg_match('/\b(?:Firefox|FxiOS)\//', $name) === 1 => 'firefox',
             // Android in-app browsers put "Version/4.0" before a "Chrome/" that may be cut off.
             preg_match('/\b(?:Chrome|CriOS)\/|Android.*AppleWebKit\//', $name) === 1 => 'chrome',
-            preg_match('/\b(?:Version|Safari)\//', $name) === 1 => 'safari',
+            preg_match('/(?:Macintosh|iPhone|iPad|iPod).*\b(?:Version|Safari)\//', $name) === 1 => 'safari',
             default => 'other',
         };
     }

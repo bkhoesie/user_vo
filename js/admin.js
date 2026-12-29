@@ -423,8 +423,9 @@ function renderUsageStats(stats, recorded) {
     html += '</tbody></table><p><em>' +
         escapeHtml(t('user_vo', 'Members using several apps or devices count once in each row they appear in.')) + ' ' +
         escapeHtml(recorded.days > 0
-            ? t('user_vo', 'Daily stats: {days} day(s) saved since {date}.', { days: recorded.days, date: recorded.first_day })
-            : t('user_vo', 'Daily stats: nothing saved yet.')) +
+            ? t('user_vo', 'Daily stats: {days} day(s) saved, from {first} to {last}.', { days: recorded.days, first: recorded.first_day, last: recorded.last_day })
+            : t('user_vo', 'Daily stats: nothing saved yet.')) + ' ' +
+        escapeHtml(t('user_vo', 'They are saved shortly after midnight (UTC). If days are missing, set background jobs to Cron in the basic settings.')) +
         '</em></p>';
 
     return html;
@@ -2773,7 +2774,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     usageStatsResults.innerHTML = renderUsageStats(data.stats, data.recorded);
                     usageStatsResults.style.display = 'block';
                 } else {
-                    OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + (data.error || 'Unknown error'), { type: 'error' });
+                    OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + (data.error || data.message || 'Unknown error'), { type: 'error' });
                 }
             })
             .catch(error => {

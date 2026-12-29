@@ -357,13 +357,13 @@ describe('renderUsageStats', () => {
     add('browser_', ['firefox', 'chrome', 'edge', 'safari', 'other']);
 
     test('shows every metric', () => {
-        const html = renderUsageStats(stats, { days: 0, first_day: null });
+        const html = renderUsageStats(stats, { days: 0, first_day: null, last_day: null });
         Object.values(stats).forEach(value => expect(html).toContain(String(value)));
         expect(html).not.toContain('undefined');
         expect(html).toContain('nothing saved yet');
     });
 
     test('shows since when daily stats are saved', () => {
-        expect(renderUsageStats(stats, { days: 3, first_day: '2026-12-28' })).toContain('3 day(s) saved since 2026-12-28');
+        expect(renderUsageStats(stats, { days: 3, first_day: '2026-12-28', last_day: '2026-12-31' })).toContain('3 day(s) saved, from 2026-12-28 to 2026-12-31');
     });
 });

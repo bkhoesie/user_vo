@@ -169,10 +169,11 @@ The plugin includes a multi-layer testing strategy:
 ```
 
 **What gets tested:**
-- 8 critical read-only (GET) endpoints
+- Critical read-only (GET) endpoints
 - Config endpoints: status
 - User sync: preview local/VO users, nightly sync status
 - User account: scan duplicates
+- Usage statistics: current numbers
 - Group endpoints: fetch all/managed groups
 - Not `test-config` (POST): correctly requires CSRF protection (it makes the server POST
   to an attacker-controllable URL if unprotected), and this script's plain
@@ -635,8 +636,8 @@ and dated the day that just ended; its periods count back from midnight. If cron
   - Hand-made or renamed app passwords, and clients `ClientClassifier` doesn't list, count as
     "other" (their system is still read from the name if it says one). iPads in desktop mode count as
     macOS, and background syncing counts as activity.
-  - Logins by QR code (Nextcloud 33 and newer) don't name the app or system; `app_qrcode_*` counts
-    them. Its name is translated, and a few languages (Turkish, Chinese) don't write "QR": "other".
+  - Logins by QR code don't name the app or system unless core's `qrcode_onetime` setting is on (off by
+    default in Nextcloud 33, on in 34); `app_qrcode_*` counts them. The token's name is translated, and a few languages (Turkish, Chinese) don't write "QR": "other".
   - Talk on phones doesn't name the system, so a phone not called iPhone or iPad counts as Android.
 
 ## API Integration

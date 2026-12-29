@@ -3,6 +3,7 @@ namespace OCA\UserVO\Tests\Integration\Service;
 
 use OCA\UserVO\Controller\UsageStatsController;
 use OCA\UserVO\Cron\DailyStatsJob;
+use OCA\UserVO\Service\AuditLogService;
 use OCA\UserVO\Service\ClientClassifier;
 use OCA\UserVO\Service\ConfigService;
 use OCA\UserVO\Service\UsageStatsService;
@@ -32,6 +33,7 @@ class UsageStatsServiceTest extends TestCase {
 	private IDBConnection $connection;
 	private IConfig $config;
 	private UsageStatsService $service;
+	private ?AuditLogService $auditLog = null;
 	private int $now = self::NOW;
 	private string $originalSetting;
 
@@ -181,7 +183,8 @@ class UsageStatsServiceTest extends TestCase {
 		$this->assertFalse($this->service->recordDailyStats());
 		$this->now += self::DAY;
 		$this->assertTrue($this->service->recordDailyStats());
-		$this->assertSame($days + 2, $this->service->getRecordingStatus()['days']);
+		$status = $this->service->getRecordingStatus();
+		$this->assertSame([$days + 2, '2100-01-02'], [$status['days'], $status['last_day']]);
 
 		$lines = explode("\n", trim($this->service->getDailyStatsAsCsv()));
 		$header = explode(',', $lines[0]);
@@ -268,6 +271,13 @@ class UsageStatsServiceTest extends TestCase {
 		$this->assertSame($before + 1, $days());
 	}
 
+	public function testChangingTheSettingIsAudited(): void {
+		$this->auditLog = $this->createMock(AuditLogService::class);
+		$this->auditLog->expects($this->once())->method('log')
+			->with('config_changed', null, null, $this->stringContains('turned off'));
+		$this->controller(['enabled' => false])->saveSettings();
+	}
+
 	public function testRecordingIsOnByDefault(): void {
 		$before = $this->service->getRecordingStatus()['days'];
 		$job = new DailyStatsJob($this->time(), new ConfigService($this->config), $this->service);
@@ -303,6 +313,7 @@ class UsageStatsServiceTest extends TestCase {
 			$request,
 			$this->service,
 			new ConfigService($this->config),
+			$this->auditLog ?? $this->createMock(AuditLogService::class),
 			$this->createMock(LoggerInterface::class)
 		);
 	}

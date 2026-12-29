@@ -62,6 +62,9 @@ class ClientClassifierTest extends TestCase {
 			['Mozilla/5.0 (iPhone; CPU iPhone OS 17_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1', 'browser', 'ios', 'chrome'],
 			['Mozilla/5.0 (iPhone; CPU iPhone OS 17_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) FxiOS/133.0 Mobile/15E148 Safari/605.1.15', 'browser', 'ios', 'firefox'],
 			['Mozilla/5.0 (iPhone; CPU iPhone OS 17_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 EdgiOS/131.0.2903.68 Mobile/15E148 Safari/605.1.15', 'browser', 'ios', 'edge'],
+			['Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15', 'browser', 'linux', 'other'],
+			// Cut off right after the "V" of "Version/4.0"
+			['Mozilla/5.0 (Linux; Android 13; ' . str_repeat('x', 42) . '; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.6778.39 Mobile Safari/537.36', 'browser', 'android', 'chrome'],
 			// Named by Nextcloud
 			['QR Code login', 'qrcode', 'unknown', null],
 			['QR-Code-Anmeldung', 'qrcode', 'unknown', null],
@@ -71,6 +74,11 @@ class ClientClassifierTest extends TestCase {
 			['My Windows laptop', 'other', 'windows', null],
 			['Mozilla/5.0 (iOS) Nextcloud Notes/5.0.0', 'other', 'ios', null],
 			['Mozilla/5.0 (Windows) Nextcloud-Outlook v2.0.0', 'other', 'windows', null],
+			['iphone von max', 'other', 'ios', null],
+			['android handy', 'other', 'android', null],
+			['windows pc', 'other', 'windows', null],
+			['linux', 'other', 'linux', null],
+			['MacBook Pro', 'other', 'macos', null],
 			['My laptop', 'other', 'unknown', null],
 			['curl/8.5.0', 'other', 'unknown', null],
 			['unknown browser', 'other', 'unknown', null],

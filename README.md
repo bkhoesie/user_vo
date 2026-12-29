@@ -103,10 +103,10 @@ Before users log in for the first time, administrators can search for and create
 
 The **Usage Statistics** section shows how many VereinOnline members were active in the last 24 hours, 7 days and 30 days, and which apps, operating systems and browsers they use. The numbers come from Nextcloud's own login data.
 
-- The same numbers are saved once per day (**enabled by default**, can be disabled) and can be downloaded as a CSV file with one row per day. They are taken shortly after midnight (UTC), and the date is the day that just ended. A day is left out if Nextcloud's background jobs don't run within 2 hours after midnight (UTC), so set them to **Cron**, not AJAX. Only totals are saved, no names or device details.
+- The same numbers are saved once per day (**enabled by default**, can be disabled) and can be downloaded as a CSV file with one row per day. They are taken shortly after midnight (UTC), and the date is the day that just ended. A day is left out if Nextcloud's background jobs don't run within 2 hours after midnight (UTC), so set them to **Cron**. With AJAX or Webcron, days can be missing. Only totals are saved, no names or device details.
 - An app syncing in the background counts as active.
 - Nextcloud deletes browser sessions on logout or after 1 to 15 days without use, so the real browser and system numbers are higher, mostly over 7 and 30 days. The overall number of active members also uses each member's last login, so it is closer, but it can still be slightly too low: a member who logs in on Monday, stays logged in and logs out on Friday counts as last active on Monday.
-- Phone apps connected with Nextcloud's QR code login are counted in a row of their own, because Nextcloud doesn't record which app or system it was.
+- Phone apps connected with Nextcloud's QR code login may be counted in a row of their own, because Nextcloud 33 doesn't record which app or system it was by default. Nextcloud 34 does.
 - App passwords created or renamed by hand, and less common apps, count as "other".
 
 ### Upgrading from v0.2.2

@@ -106,7 +106,9 @@ class UsageStatsService {
         };
 
         foreach ($this->lastLogins(array_map('strval', array_keys($members))) as $uid => $lastLogin) {
-            $add($members[$uid], $lastLogin, ['active']);
+            if (isset($members[$uid])) {
+                $add($members[$uid], $lastLogin, ['active']);
+            }
         }
 
         $qb = $this->connection->getQueryBuilder();
@@ -195,7 +197,7 @@ class UsageStatsService {
     }
 
     /**
-     * @return array{days: int, first_day: ?string}
+     * @return array{days: int, first_day: ?string, last_day: ?string}
      */
     public function getRecordingStatus(): array {
         $qb = $this->connection->getQueryBuilder();
@@ -210,6 +212,7 @@ class UsageStatsService {
         return [
             'days' => count($days),
             'first_day' => $days === [] ? null : (string)$days[0]['stat_day'],
+            'last_day' => $days === [] ? null : (string)$days[count($days) - 1]['stat_day'],
         ];
     }
 

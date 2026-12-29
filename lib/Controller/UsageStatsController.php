@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace OCA\UserVO\Controller;
 
+use OCA\UserVO\Service\AuditLogService;
 use OCA\UserVO\Service\ConfigService;
 use OCA\UserVO\Service\UsageStatsService;
 use OCP\AppFramework\Controller;
@@ -18,6 +19,7 @@ use Psr\Log\LoggerInterface;
 class UsageStatsController extends Controller {
 	private UsageStatsService $usageStatsService;
 	private ConfigService $configService;
+	private AuditLogService $auditLogService;
 	private LoggerInterface $logger;
 
 	public function __construct(
@@ -25,11 +27,13 @@ class UsageStatsController extends Controller {
 		IRequest $request,
 		UsageStatsService $usageStatsService,
 		ConfigService $configService,
+		AuditLogService $auditLogService,
 		LoggerInterface $logger
 	) {
 		parent::__construct($appName, $request);
 		$this->usageStatsService = $usageStatsService;
 		$this->configService = $configService;
+		$this->auditLogService = $auditLogService;
 		$this->logger = $logger;
 	}
 
@@ -73,6 +77,7 @@ class UsageStatsController extends Controller {
 		// See ConfigController::saveNightlySyncSetting() for FILTER_VALIDATE_BOOLEAN.
 		$enabled = filter_var($this->request->getParam('enabled', false), FILTER_VALIDATE_BOOLEAN);
 		$this->configService->set('enable_daily_stats', $enabled ? 'true' : 'false');
+		$this->auditLogService->log('config_changed', null, null, 'Daily usage stats turned ' . ($enabled ? 'on' : 'off') . ' via admin interface');
 
 		return new JSONResponse(['success' => true]);
 	}
