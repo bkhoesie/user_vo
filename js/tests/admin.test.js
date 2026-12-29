@@ -357,13 +357,20 @@ describe('renderUsageStats', () => {
     add('browser_', ['firefox', 'chrome', 'edge', 'safari', 'other']);
 
     test('shows every metric', () => {
-        const html = renderUsageStats(stats, { days: 0, first_day: null, last_day: null });
+        const html = renderUsageStats(stats, { days: 0, first_day: null, last_day: null }, true);
         Object.values(stats).forEach(value => expect(html).toContain(String(value)));
         expect(html).not.toContain('undefined');
         expect(html).toContain('nothing saved yet');
     });
 
     test('shows since when daily stats are saved', () => {
-        expect(renderUsageStats(stats, { days: 3, first_day: '2026-12-28', last_day: '2026-12-31' })).toContain('3 day(s) saved, from 2026-12-28 to 2026-12-31');
+        expect(renderUsageStats(stats, { days: 3, first_day: '2026-12-28', last_day: '2026-12-31' }, true)).toContain('3 day(s) saved, from 2026-12-28 to 2026-12-31');
+    });
+
+    test('says when daily saving is turned off', () => {
+        const recorded = { days: 0, first_day: null, last_day: null };
+        expect(renderUsageStats(stats, recorded, false)).toContain('Daily saving is turned off');
+        expect(renderUsageStats(stats, recorded, false)).not.toContain('Cron');
+        expect(renderUsageStats(stats, recorded, true)).toContain('Cron');
     });
 });

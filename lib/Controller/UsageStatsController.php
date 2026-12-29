@@ -49,10 +49,11 @@ class UsageStatsController extends Controller {
 				'success' => true,
 				'stats' => $this->usageStatsService->getCurrentStats(),
 				'recorded' => $this->usageStatsService->getRecordingStatus(),
+				'recording_enabled' => $this->configService->get('enable_daily_stats', 'true') === 'true',
 			]);
 		} catch (\Throwable $e) {
 			$this->logger->error('Failed to load usage statistics', ['app' => 'user_vo', 'exception' => $e]);
-			return new JSONResponse(['success' => false, 'error' => 'Failed to load usage statistics']);
+			return new JSONResponse(['success' => false, 'error' => 'Failed to load usage statistics'], 500);
 		}
 	}
 
@@ -75,7 +76,10 @@ class UsageStatsController extends Controller {
 	 */
 	public function saveSettings(): JSONResponse {
 		// See ConfigController::saveNightlySyncSetting() for FILTER_VALIDATE_BOOLEAN.
-		$enabled = filter_var($this->request->getParam('enabled', false), FILTER_VALIDATE_BOOLEAN);
+		$enabled = filter_var($this->request->getParam('enabled', ''), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+		if ($enabled === null || $this->request->getParam('enabled', '') === '') {
+			return new JSONResponse(['success' => false, 'error' => 'Missing or invalid value for "enabled"'], 400);
+		}
 		$this->configService->set('enable_daily_stats', $enabled ? 'true' : 'false');
 		$this->auditLogService->log('config_changed', null, null, 'Daily usage stats turned ' . ($enabled ? 'on' : 'off') . ' via admin interface');
 

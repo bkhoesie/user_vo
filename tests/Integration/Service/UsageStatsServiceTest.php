@@ -24,7 +24,7 @@ use Test\TestCase;
  * @group DB
  */
 class UsageStatsServiceTest extends TestCase {
-	private const NOW = 4102531200; // 2100-01-02 00:00 UTC
+	private const NOW = 2114467200; // 2037-01-02 00:00 UTC (PostgreSQL: 32 bit)
 	private const DAY = 86400;
 	private const DESKTOP = 'Mozilla/5.0 (Windows) mirall/3.16.0 (Nextcloud, windows-10 ClientArchitecture: x86_64)';
 	private const ANDROID = 'Mozilla/5.0 (Android) Nextcloud-android/3.30.0';
@@ -72,7 +72,7 @@ class UsageStatsServiceTest extends TestCase {
 		}
 		$qb = $this->connection->getQueryBuilder();
 		$qb->delete('user_vo_daily_stats')
-			->where($qb->expr()->like('stat_day', $qb->createNamedParameter('2100-%')))
+			->where($qb->expr()->like('stat_day', $qb->createNamedParameter('2037-%')))
 			->executeStatement();
 	}
 
@@ -184,7 +184,7 @@ class UsageStatsServiceTest extends TestCase {
 		$this->now += self::DAY;
 		$this->assertTrue($this->service->recordDailyStats());
 		$status = $this->service->getRecordingStatus();
-		$this->assertSame([$days + 2, '2100-01-02'], [$status['days'], $status['last_day']]);
+		$this->assertSame([$days + 2, '2037-01-02'], [$status['days'], $status['last_day']]);
 
 		$lines = explode("\n", trim($this->service->getDailyStatsAsCsv()));
 		$header = explode(',', $lines[0]);
@@ -193,8 +193,8 @@ class UsageStatsServiceTest extends TestCase {
 			static fn (string $line) => array_combine($header, explode(',', $line)),
 			array_slice($lines, -2)
 		);
-		$this->assertSame(['2100-01-01', '1', '1'], [$first['date'], $first['app_android_1d'], $first['app_android_7d']]);
-		$this->assertSame(['2100-01-02', '0', '1'], [$second['date'], $second['app_android_1d'], $second['app_android_7d']]);
+		$this->assertSame(['2037-01-01', '1', '1'], [$first['date'], $first['app_android_1d'], $first['app_android_7d']]);
+		$this->assertSame(['2037-01-02', '0', '1'], [$second['date'], $second['app_android_1d'], $second['app_android_7d']]);
 	}
 
 	public function testSnapshotCoversTheWholeDayThatJustEnded(): void {
@@ -208,25 +208,25 @@ class UsageStatsServiceTest extends TestCase {
 
 		$lines = explode("\n", trim($this->service->getDailyStatsAsCsv()));
 		$row = array_combine(explode(',', $lines[0]), explode(',', end($lines)));
-		$this->assertSame(['2100-01-01', '1', '2'], [$row['date'], $row['active_1d'], $row['active_7d']]);
+		$this->assertSame(['2037-01-01', '1', '2'], [$row['date'], $row['active_1d'], $row['active_7d']]);
 	}
 
 	public function testNoSnapshotLongAfterMidnight(): void {
 		$this->now += 2 * 3600 + 1;
 		$this->assertFalse($this->service->recordDailyStats());
-		$this->assertStringNotContainsString("\n2100-", $this->service->getDailyStatsAsCsv());
+		$this->assertStringNotContainsString("\n2037-", $this->service->getDailyStatsAsCsv());
 	}
 
 	public function testMetricMissingOnADayIsEmptyInTheCsv(): void {
 		$qb = $this->connection->getQueryBuilder();
 		$qb->insert('user_vo_daily_stats')->values([
-			'stat_day' => $qb->createNamedParameter('2100-05-05'),
+			'stat_day' => $qb->createNamedParameter('2037-05-05'),
 			'metric' => $qb->createNamedParameter('accounts'),
 			'metric_value' => $qb->createNamedParameter(3, \PDO::PARAM_INT),
 		])->executeStatement();
 
 		$lines = explode("\n", trim($this->service->getDailyStatsAsCsv()));
-		$this->assertStringStartsWith('2100-05-05,3,,', end($lines));
+		$this->assertStringStartsWith('2037-05-05,3,,', end($lines));
 	}
 
 	/** Another cron process saves the same day between the check and the insert. */
@@ -251,7 +251,7 @@ class UsageStatsServiceTest extends TestCase {
 		$service = new UsageStatsService($this->connection, $this->config, $time, $classifier);
 		$this->assertFalse($service->recordDailyStats());
 		$this->assertFalse($this->connection->inTransaction());
-		$this->assertStringContainsString("\n2100-01-01,", $this->service->getDailyStatsAsCsv());
+		$this->assertStringContainsString("\n2037-01-01,", $this->service->getDailyStatsAsCsv());
 	}
 
 	public function testJobAndSettings(): void {
@@ -278,6 +278,16 @@ class UsageStatsServiceTest extends TestCase {
 		$this->controller(['enabled' => false])->saveSettings();
 	}
 
+	public function testInvalidSettingChangesNothing(): void {
+		foreach ([[], ['enabled' => ''], ['enabled' => 'maybe']] as $params) {
+			$this->assertSame(400, $this->controller($params)->saveSettings()->getStatus());
+		}
+		$this->assertTrue($this->controller()->current()->getData()['recording_enabled']);
+
+		$this->assertSame(200, $this->controller(['enabled' => 'false'])->saveSettings()->getStatus());
+		$this->assertFalse($this->controller()->current()->getData()['recording_enabled']);
+	}
+
 	public function testRecordingIsOnByDefault(): void {
 		$before = $this->service->getRecordingStatus()['days'];
 		$job = new DailyStatsJob($this->time(), new ConfigService($this->config), $this->service);
@@ -301,7 +311,7 @@ class UsageStatsServiceTest extends TestCase {
 
 		$this->service->recordDailyStats();
 		$download = $this->controller()->download();
-		$this->assertStringContainsString('2100-01-01,', $download->render());
+		$this->assertStringContainsString('2037-01-01,', $download->render());
 		$this->assertStringContainsString('.csv', $download->getHeaders()['Content-Disposition']);
 	}
 

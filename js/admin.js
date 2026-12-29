@@ -379,7 +379,7 @@ function renderAuditLogEntry(entry) {
 
 // Helper function to render the usage statistics (flat metric => count map,
 // see UsageStatsService::metricNames()) as one table
-function renderUsageStats(stats, recorded) {
+function renderUsageStats(stats, recorded, recordingEnabled) {
     const periods = ['1d', '7d', '30d'];
     const sections = [
         [t('user_vo', 'App'), 'app_', [
@@ -425,7 +425,9 @@ function renderUsageStats(stats, recorded) {
         escapeHtml(recorded.days > 0
             ? t('user_vo', 'Daily stats: {days} day(s) saved, from {first} to {last}.', { days: recorded.days, first: recorded.first_day, last: recorded.last_day })
             : t('user_vo', 'Daily stats: nothing saved yet.')) + ' ' +
-        escapeHtml(t('user_vo', 'They are saved shortly after midnight (UTC). If days are missing, set background jobs to Cron in the basic settings.')) +
+        escapeHtml(recordingEnabled
+            ? t('user_vo', 'They are saved shortly after midnight (UTC). If days are missing, set background jobs to Cron in the basic settings.')
+            : t('user_vo', 'Daily saving is turned off.')) +
         '</em></p>';
 
     return html;
@@ -2771,7 +2773,7 @@ document.addEventListener('DOMContentLoaded', function() {
             .then(response => response.json())
             .then(data => {
                 if (data.success) {
-                    usageStatsResults.innerHTML = renderUsageStats(data.stats, data.recorded);
+                    usageStatsResults.innerHTML = renderUsageStats(data.stats, data.recorded, data.recording_enabled);
                     usageStatsResults.style.display = 'block';
                 } else {
                     OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + (data.error || data.message || 'Unknown error'), { type: 'error' });
@@ -2791,6 +2793,8 @@ document.addEventListener('DOMContentLoaded', function() {
     if (dailyStatsCheckbox) {
         dailyStatsCheckbox.addEventListener('change', function() {
             const enabled = this.checked;
+            // Two saves at once could finish in the wrong order.
+            dailyStatsCheckbox.disabled = true;
             const failed = message => {
                 dailyStatsCheckbox.checked = !enabled;
                 OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + message, { type: 'error' });
@@ -2812,7 +2816,10 @@ document.addEventListener('DOMContentLoaded', function() {
                     failed(data.error || data.message || 'Unknown error');
                 }
             })
-            .catch(failed);
+            .catch(failed)
+            .finally(() => {
+                dailyStatsCheckbox.disabled = false;
+            });
         });
     }
 

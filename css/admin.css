@@ -725,6 +725,10 @@
     border-radius: 3px;
 }
 
+.usage-stats-section .usage-stats-table {
+    max-width: 700px;
+}
+
 /* Collapsed-by-default sections (e.g. "Advanced: User Account Management") */
 .advanced-section summary {
     font-size: 20px;
@@ -1369,10 +1373,6 @@
 }
 
 /* Groups table */
-.usage-stats-section .usage-stats-table {
-    max-width: 700px;
-}
-
 .vo-groups-table {
     width: 100%;
     border-collapse: collapse;

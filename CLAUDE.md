@@ -206,6 +206,7 @@ The plugin includes a multi-layer testing strategy:
 - `UserSyncService`: Validation logic, input sanitization
 - `UserVOAuth`: `fetchUserDataFromVO()` parsing, `fetchMembersMapForUsers()` fuzzy matching
 - `ApiClient`: token creation, connection-failure handling, `makeRequestWithRetry()` retry rules and time budget, token/payload hidden from stack traces
+- `ClientClassifier`: app, system and browser from the names real clients send, old versions included
 - `SyncUsersJob`: enable/disable flag logic, sync ordering rules
 - `GroupSyncSweepJob`: no-op-when-nothing-dirty contract, kill switch, batch cap, single-backend-per-run reuse
 - Additional service unit tests as needed
@@ -247,6 +248,7 @@ The plugin includes a multi-layer testing strategy:
 - `GroupSyncSweepJob`/`ForceInitialGroupSweep`: end-to-end repair of a dirty group through the real lease/sync machinery, upgrade backfill idempotency
 - `LoginBackoffStore`: the `user_vo_login_backoff` table used without a memcache (expiry, cleanup, atomic `add()`, owner-checked release)
 - `AuditLogService`/`AuditLogCleanupJob`: log/query/text-rendering behavior and retention-day cleanup (default + configured + non-positive-falls-back-to-default)
+- `UsageStatsService`/`DailyStatsJob`/`UsageStatsController`: counting per member, one snapshot per day, CSV, the on/off setting
 
 **What gets tested:**
 - Real database operations (not mocked)
@@ -287,7 +289,8 @@ npm test
 Covers the functions in `js/admin.js` that don't depend on closure-captured DOM state:
 `renderExposeCheckbox`, `renderGroups`, `renderCreationDate`, `generateSyncSummaryHTML`,
 `generatePhotoErrorsHTML`, `renderGroupStatusBadge`, `renderGroupActions`,
-`addPlaceholdersForMissingParents`, `sortGroupsHierarchically`, `renderAuditLogEntry`, plus
+`addPlaceholdersForMissingParents`, `sortGroupsHierarchically`, `renderAuditLogEntry`,
+`renderUsageStats`, plus
 `escapeHtml`/`formatDateTime`. Most of `admin.js` is still nested inside a single `DOMContentLoaded` closure
 and isn't reachable for unit testing - only functions with no closure-captured state get hoisted
 to module scope for this. `js/tests/setup.js` stubs the Nextcloud-provided `t()` and `moment`
@@ -638,6 +641,9 @@ and dated the day that just ended; its periods count back from midnight. If cron
     macOS, and background syncing counts as activity.
   - Logins by QR code don't name the app or system unless core's `qrcode_onetime` setting is on (off by
     default in Nextcloud 33, on in 34); `app_qrcode_*` counts them. The token's name is translated, and a few languages (Turkish, Chinese) don't write "QR": "other".
+  - Core sets a token's activity when creating it, so an app password or QR code nobody used counts
+    for up to 30 days.
+  - Edge and Opera on Android can count as Chrome, when core cuts off the end of a long name.
   - Talk on phones doesn't name the system, so a phone not called iPhone or iPad counts as Android.
 
 ## API Integration
