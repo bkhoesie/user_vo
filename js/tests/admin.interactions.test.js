@@ -159,6 +159,7 @@ describe('interactive DOM wiring (jsdom integration - loads the real admin.js)',
             'scan-duplicates': { success: true, summary: {}, duplicateSets: [], allPluginUsers: [] },
             'audit-log/recent': { success: true, entries: [] },
             'sync-from-vo': { success: true, summary: { total: 1, success: 1, failed: 0 }, results: [{ uid: 'a', status: 'success', message: 'm' }] },
+            'sync-selected-users': { success: true, summary: { total: 1, synced: 1, failed: 0 }, results: [{ uid: 'a', status: 'success', message: 'updated' }] },
             'sync-all-groups': { success: true, summary: { total: 0, succeeded: 0, failed: 0 }, results: [] },
         };
         const answerAll = () => fetchMock.mockImplementation(url => {
@@ -248,6 +249,26 @@ describe('interactive DOM wiring (jsdom integration - loads the real admin.js)',
             expect(visible('user-sync-results')).toBe(false);
             expect(document.getElementById('view-user-metadata').disabled).toBe(false);
             expect(document.getElementById('sync-all-users-status').textContent).toBe('');
+        });
+
+        test('a selected sync updates the rows of its users', async () => {
+            answerAll();
+            window.CSS = { escape: text => text }; // missing in jsdom
+            await click('view-local-data');
+            document.querySelector('.sync-user-checkbox').checked = true;
+            await click('sync-selected-users-btn');
+            expect(document.getElementById('user-sync-list').textContent).toContain('updated');
+            expect(document.getElementById('view-local-data').disabled).toBe(false);
+        });
+
+        test('a list can be hidden while it reloads', async () => {
+            answerAll();
+            await click('load-managed-groups');
+            const reply = fetchMock.getMockImplementation();
+            fetchMock.mockImplementation(url => url.endsWith('fetch-managed-groups') ? new Promise(() => {}) : reply(url));
+            await click('sync-all-groups');
+            await click('load-managed-groups');
+            expect(visible('groups-results')).toBe(false);
         });
 
         test('the user tables cannot be switched during a sync', async () => {

@@ -493,7 +493,8 @@ function createViewSwitcher(views, { statusElement = null, onHide = null } = {})
         entries.forEach(([key, view]) => {
             // Keep the width, so that the buttons next to it don't move under the cursor.
             view.button.style.minWidth = key === name ? view.button.offsetWidth + 'px' : '';
-            view.button.disabled = busy || key === name;
+            // The visible table can be hidden while it reloads.
+            view.button.disabled = busy || (key === name && key !== shown);
             view.button.textContent = key === name ? t('user_vo', 'Loading...') : labels[key];
         });
     }
@@ -1776,6 +1777,12 @@ document.addEventListener('DOMContentLoaded', function() {
                 bulkCreateBtn.disabled = false;
                 bulkCreateStatus.textContent = t('user_vo', 'Error:') + ' ' + error;
                 bulkCreateStatus.className = 'sync-status error';
+            })
+            .finally(() => {
+                // The results were hidden meanwhile: don't show this next to those of a later search.
+                if (document.getElementById('vo-user-search-results').style.display === 'none') {
+                    bulkCreateStatus.textContent = '';
+                }
             });
         });
     }
