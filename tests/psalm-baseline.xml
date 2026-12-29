@@ -234,6 +234,14 @@
       <code><![CDATA[$table]]></code>
     </UndefinedDocblockClass>
   </file>
+  <file src="lib/Migration/Version1009Date20261228000000.php">
+    <UndefinedDocblockClass>
+      <code><![CDATA[$table]]></code>
+      <code><![CDATA[$table]]></code>
+      <code><![CDATA[$table]]></code>
+      <code><![CDATA[$table]]></code>
+    </UndefinedDocblockClass>
+  </file>
   <file src="lib/Service/AuditLogService.php">
     <UndefinedFunction>
       <code><![CDATA[logger('user_vo')]]></code>
@@ -293,6 +301,11 @@
     <UndefinedClass>
       <code><![CDATA[\Doctrine\DBAL\Connection]]></code>
     </UndefinedClass>
+  </file>
+  <file src="lib/Service/UsageStatsService.php">
+    <DeprecatedMethod>
+      <code><![CDATA[getUserValueForUsers]]></code>
+    </DeprecatedMethod>
   </file>
   <file src="lib/Service/UserAccountService.php">
     <UndefinedClass>

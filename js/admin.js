@@ -377,6 +377,92 @@ function renderAuditLogEntry(entry) {
         '</tr>';
 }
 
+// Usage statistics categories: title, metric prefix and labels (see ClientClassifier)
+function usageStatsSections() {
+    return [
+        [t('user_vo', 'App'), 'app_', [
+            ['browser', t('user_vo', 'Browser')],
+            ['desktop', t('user_vo', 'Desktop client')],
+            ['android', t('user_vo', 'Android app')],
+            ['ios', t('user_vo', 'iOS app')],
+            ['talk', t('user_vo', 'Talk app')],
+            ['dav', t('user_vo', 'Calendar/contacts (DAVx5, Thunderbird, ...)')],
+            ['qrcode', t('user_vo', 'Phone app connected by QR code')],
+            ['other', t('user_vo', 'Other apps and renamed app passwords')],
+            ['unknown', t('user_vo', 'Unknown (only the last login is known)')],
+        ]],
+        [t('user_vo', 'System'), 'system_', [
+            ['windows', 'Windows'],
+            ['macos', 'macOS'],
+            ['linux', 'Linux'],
+            ['android', 'Android'],
+            ['ios', 'iOS'],
+            ['unknown', t('user_vo', 'Unknown')],
+        ]],
+        [t('user_vo', 'Browser'), 'browser_', [
+            ['firefox', 'Firefox'],
+            ['chrome', 'Chrome'],
+            ['edge', 'Edge'],
+            ['safari', 'Safari'],
+            ['other', t('user_vo', 'Other')],
+        ]],
+    ];
+}
+
+// Helper function to render the usage statistics (flat metric => count map,
+// see UsageStatsService::metricNames()) as one table
+function renderUsageStats(stats, recorded, recordingEnabled) {
+    const periods = ['1d', '7d', '30d'];
+    const sections = usageStatsSections();
+    const row = (label, key) => '<tr><td>' + escapeHtml(label) + '</td>' +
+        periods.map(period => '<td>' + escapeHtml(String(stats[key + '_' + period])) + '</td>').join('') + '</tr>';
+
+    let html = '<p>' + escapeHtml(t('user_vo', 'VereinOnline accounts in Nextcloud: {count}', { count: stats.accounts })) + '</p>' +
+        '<table class="vo-groups-table usage-stats-table"><thead><tr>' +
+        [t('user_vo', 'Active members'), t('user_vo', 'Last 24 hours'), t('user_vo', 'Last 7 days'), t('user_vo', 'Last 30 days')]
+            .map(label => '<th>' + escapeHtml(label) + '</th>').join('') +
+        '</tr></thead><tbody>' + row(t('user_vo', 'All'), 'active');
+    sections.forEach(([title, prefix, entries]) => {
+        html += '<tr><th colspan="4">' + escapeHtml(title) + '</th></tr>' +
+            entries.map(([key, label]) => row(label, prefix + key)).join('');
+    });
+    html += '</tbody></table><p><em>' +
+        escapeHtml(t('user_vo', 'Members using several apps or devices count once in each row they appear in.')) + ' ' +
+        escapeHtml(recorded.days > 0
+            ? t('user_vo', 'Daily stats: {days} day(s) saved, from {first} to {last}.', { days: recorded.days, first: recorded.first_day, last: recorded.last_day })
+            : t('user_vo', 'Daily stats: nothing saved yet.')) + ' ' +
+        escapeHtml(recordingEnabled
+            ? t('user_vo', 'They are saved shortly after midnight (UTC). If days are missing, set background jobs to Cron in the basic settings.')
+            : t('user_vo', 'Daily saving is turned off.')) +
+        '</em></p>';
+
+    return html;
+}
+
+// Helper function to render the client names and how each is counted
+function renderClientNames(clients) {
+    if (clients.length === 0) {
+        return '<p>' + escapeHtml(t('user_vo', 'No clients in the last 30 days. Members in the app row "Unknown" have none that Nextcloud still knows.')) + '</p>';
+    }
+    const labels = {};
+    usageStatsSections().forEach(([, prefix, entries]) => entries.forEach(([key, label]) => {
+        labels[prefix + key] = label;
+    }));
+    const rows = clients.map(client => '<tr>' +
+        '<td>' + (client.name === null
+            ? '<em>' + escapeHtml(t('user_vo', 'Not shown (may be chosen by the member)')) + '</em>'
+            : escapeHtml(client.name)) + '</td>' +
+        '<td>' + escapeHtml(labels['app_' + client.app] + (client.browser ? ': ' + labels['browser_' + client.browser] : '')) + '</td>' +
+        '<td>' + escapeHtml(labels['system_' + client.system]) + '</td>' +
+        '<td>' + escapeHtml(String(client.logins)) + '</td></tr>').join('');
+
+    return '<p>' + escapeHtml(t('user_vo', 'Clients used in the last 30 days and how they are counted. Only program names are shown, not whose they are, and nothing here is saved.')) + '</p>' +
+        '<table class="vo-groups-table"><thead><tr>' +
+        [t('user_vo', 'Client name'), t('user_vo', 'Counted as'), t('user_vo', 'System'), t('user_vo', 'Logins')]
+            .map(label => '<th>' + escapeHtml(label) + '</th>').join('') +
+        '</tr></thead><tbody>' + rows + '</tbody></table>';
+}
+
 // Exposed for Jest (Node's `module` global is undefined in the browser, so this is a no-op there)
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
@@ -392,6 +478,8 @@ if (typeof module !== 'undefined' && module.exports) {
         addPlaceholdersForMissingParents,
         sortGroupsHierarchically,
         renderAuditLogEntry,
+        renderUsageStats,
+        renderClientNames,
     };
 }
 
@@ -2689,6 +2777,129 @@ document.addEventListener('DOMContentLoaded', function() {
             .catch(error => {
                 bulkDeleteGroupsButton.disabled = false;
                 OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + error, { type: 'error' });
+            });
+        });
+    }
+
+    // Usage Statistics section
+    const downloadDailyStatsLink = document.getElementById('download-daily-stats');
+    if (downloadDailyStatsLink) {
+        downloadDailyStatsLink.href = OC.generateUrl('/apps/user_vo/admin/usage-stats/download');
+    }
+
+    const loadUsageStatsButton = document.getElementById('load-usage-stats');
+    const usageStatsResults = document.getElementById('usage-stats-results');
+    let usageStatsRequest = 0;
+
+    function loadUsageStats() {
+        // Only the latest answer counts: an older one may still show the previous setting.
+        const request = ++usageStatsRequest;
+        loadUsageStatsButton.disabled = true;
+        loadUsageStatsButton.textContent = t('user_vo', 'Loading...');
+
+        fetch(OC.generateUrl('/apps/user_vo/admin/usage-stats/current'), {
+            method: 'GET',
+            headers: {
+                'Content-Type': 'application/json',
+                'requesttoken': OC.requestToken
+            }
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (request !== usageStatsRequest) {
+                return;
+            }
+            if (data.success) {
+                usageStatsResults.innerHTML = renderUsageStats(data.stats, data.recorded, data.recording_enabled);
+                usageStatsResults.style.display = 'block';
+            } else {
+                OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + (data.error || data.message || 'Unknown error'), { type: 'error' });
+            }
+        })
+        .catch(error => {
+            if (request !== usageStatsRequest) {
+                return;
+            }
+            OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + error, { type: 'error' });
+        })
+        .finally(() => {
+            if (request === usageStatsRequest) {
+                loadUsageStatsButton.disabled = false;
+                loadUsageStatsButton.textContent = t('user_vo', 'Show Current Usage');
+            }
+        });
+    }
+
+    if (loadUsageStatsButton) {
+        loadUsageStatsButton.addEventListener('click', loadUsageStats);
+    }
+
+    const loadClientNamesButton = document.getElementById('load-client-names');
+    const clientNamesResults = document.getElementById('client-names-results');
+    if (loadClientNamesButton) {
+        loadClientNamesButton.addEventListener('click', function() {
+            loadClientNamesButton.disabled = true;
+            loadClientNamesButton.textContent = t('user_vo', 'Loading...');
+
+            fetch(OC.generateUrl('/apps/user_vo/admin/usage-stats/clients'), {
+                method: 'GET',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'requesttoken': OC.requestToken
+                }
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    clientNamesResults.innerHTML = renderClientNames(data.clients);
+                    clientNamesResults.style.display = 'block';
+                } else {
+                    OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + (data.error || data.message || 'Unknown error'), { type: 'error' });
+                }
+            })
+            .catch(error => {
+                OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + error, { type: 'error' });
+            })
+            .finally(() => {
+                loadClientNamesButton.disabled = false;
+                loadClientNamesButton.textContent = t('user_vo', 'Show Client Names');
+            });
+        });
+    }
+
+    const dailyStatsCheckbox = document.getElementById('enable-daily-stats');
+    if (dailyStatsCheckbox) {
+        dailyStatsCheckbox.addEventListener('change', function() {
+            const enabled = this.checked;
+            // Two saves at once could finish in the wrong order.
+            dailyStatsCheckbox.disabled = true;
+            const failed = message => {
+                dailyStatsCheckbox.checked = !enabled;
+                OC.Notification.showTemporary(t('user_vo', 'Error:') + ' ' + message, { type: 'error' });
+            };
+
+            fetch(OC.generateUrl('/apps/user_vo/admin/usage-stats/settings'), {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'requesttoken': OC.requestToken
+                },
+                body: JSON.stringify({ enabled: enabled })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    OC.Notification.showTemporary(t('user_vo', 'Daily stats setting saved'));
+                    if (usageStatsResults.style.display === 'block' || loadUsageStatsButton.disabled) {
+                        loadUsageStats();
+                    }
+                } else {
+                    failed(data.error || data.message || 'Unknown error');
+                }
+            })
+            .catch(failed)
+            .finally(() => {
+                dailyStatsCheckbox.disabled = false;
             });
         });
     }

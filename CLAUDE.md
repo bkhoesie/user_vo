@@ -169,10 +169,11 @@ The plugin includes a multi-layer testing strategy:
 ```
 
 **What gets tested:**
-- 8 critical read-only (GET) endpoints
+- Critical read-only (GET) endpoints
 - Config endpoints: status
 - User sync: preview local/VO users, nightly sync status
 - User account: scan duplicates
+- Usage statistics: current numbers
 - Group endpoints: fetch all/managed groups
 - Not `test-config` (POST): correctly requires CSRF protection (it makes the server POST
   to an attacker-controllable URL if unprotected), and this script's plain
@@ -205,6 +206,7 @@ The plugin includes a multi-layer testing strategy:
 - `UserSyncService`: Validation logic, input sanitization
 - `UserVOAuth`: `fetchUserDataFromVO()` parsing, `fetchMembersMapForUsers()` fuzzy matching
 - `ApiClient`: token creation, connection-failure handling, `makeRequestWithRetry()` retry rules and time budget, token/payload hidden from stack traces
+- `ClientClassifier`: app, system and browser from the names real clients send, old versions included
 - `SyncUsersJob`: enable/disable flag logic, sync ordering rules
 - `GroupSyncSweepJob`: no-op-when-nothing-dirty contract, kill switch, batch cap, single-backend-per-run reuse
 - Additional service unit tests as needed
@@ -246,6 +248,7 @@ The plugin includes a multi-layer testing strategy:
 - `GroupSyncSweepJob`/`ForceInitialGroupSweep`: end-to-end repair of a dirty group through the real lease/sync machinery, upgrade backfill idempotency
 - `LoginBackoffStore`: the `user_vo_login_backoff` table used without a memcache (expiry, cleanup, atomic `add()`, owner-checked release)
 - `AuditLogService`/`AuditLogCleanupJob`: log/query/text-rendering behavior and retention-day cleanup (default + configured + non-positive-falls-back-to-default)
+- `UsageStatsService`/`DailyStatsJob`/`UsageStatsController`: counting per member, one snapshot per day, CSV, the on/off setting
 
 **What gets tested:**
 - Real database operations (not mocked)
@@ -286,7 +289,8 @@ npm test
 Covers the functions in `js/admin.js` that don't depend on closure-captured DOM state:
 `renderExposeCheckbox`, `renderGroups`, `renderCreationDate`, `generateSyncSummaryHTML`,
 `generatePhotoErrorsHTML`, `renderGroupStatusBadge`, `renderGroupActions`,
-`addPlaceholdersForMissingParents`, `sortGroupsHierarchically`, `renderAuditLogEntry`, plus
+`addPlaceholdersForMissingParents`, `sortGroupsHierarchically`, `renderAuditLogEntry`,
+`renderUsageStats`, `renderClientNames`, plus
 `escapeHtml`/`formatDateTime`. Most of `admin.js` is still nested inside a single `DOMContentLoaded` closure
 and isn't reachable for unit testing - only functions with no closure-captured state get hoisted
 to module scope for this. `js/tests/setup.js` stubs the Nextcloud-provided `t()` and `moment`
@@ -424,6 +428,7 @@ This is **critical for PHP files** that might contain credentials (config files,
 - `GroupManagementService`: Group CRUD operations
 - `ConfigService`: Configuration management with precedence handling
 - `LoginBackoffStore`: Short-lived login limits during VO outages (memcache or database table)
+- `UsageStatsService` / `ClientClassifier`: Usage statistics (see below)
 - `GroupNameHarmonizer`: Group name normalization and special character handling
 
 **Controller Architecture:**
@@ -601,6 +606,7 @@ access this deployment does have (an admin-UI page here, or direct SQL/`occ`).
   no-op sync - see `GroupSyncService::syncSingleGroupFullLocked()`)
 - Sync failures (user data sync, group sync)
 - Config changes (which fields changed, never the password value)
+- Daily usage stats that couldn't be saved (`daily_stats_failed`)
 
 **Retention**: `AuditLogCleanupJob` runs nightly, deleting entries older than
 `audit_log_retention_days` (default 7, falls back to the default if set to 0 or negative).
@@ -609,6 +615,48 @@ access this deployment does have (an admin-UI page here, or direct SQL/`occ`).
 Account Management") - a "Load Recent Entries" button (up to 500, newest first) and a "Download
 Full Log (.txt)" link (`AuditLogController::download()`, full log, oldest first, unbounded aside
 from retention).
+
+## Usage Statistics
+
+`UsageStatsService` counts active VO members per app, system and browser over 1, 7 and 30 days from
+`oc_authtoken` (read directly, no public API lists all tokens) plus each member's last login.
+`ClientClassifier` maps a token's name to those categories. `DailyStatsJob` checks every 15 minutes and saves
+one snapshot per UTC day in `user_vo_daily_stats` (day, metric, value) while `enable_daily_stats`
+is `true` (the default; any other value, `1` too, turns it off); rows are kept forever. The snapshot is taken shortly after midnight UTC (up to about
+20 minutes with cron every 5) and dated the day that just ended; its periods count back from midnight. If cron doesn't run within
+2 hours, the day is skipped, because the new day's activity would distort it.
+
+- **Privacy:** only totals are stored. The "Show Client Names" list shows names only after
+  `ClientClassifier::anonymize()`, never with a uid. It picks out program names and hides the rest;
+  keep it that way instead of removing personal parts from the raw name. Accepted: a typed name that
+  looks like a program with a version (`Evas-Handy/2.0`) is shown, so that unlisted apps can be spotted.
+  Never add uids or raw client names.
+- **Periods are stored, not derivable:** distinct members over 30 days can't be computed from daily
+  counts, so a new period or category only has data from the day it is added.
+- **Renaming a metric** (`UsageStatsService::metricNames()`) drops its history from the CSV; add new
+  names instead.
+- **Accepted limits:**
+  - Browser and system counts are too low for every period: core deletes browser sessions on logout
+    or after `session_lifetime`/`remember_login_cookie_lifetime`. The overall active counts can be
+    slightly low too, since `lastLogin` is the date of the login, not of the session's last use.
+    `app_unknown_*` counts members active by last login only (logged out, session expired, or a client
+    that sends the account password without keeping cookies). They are in `system_unknown_*` too, but in
+    no browser row.
+  - Members first active between midnight and the snapshot (normally minutes, at most 2 hours) count
+    for the day before, because a token only has its latest activity.
+  - Hand-made or renamed app passwords, and clients `ClientClassifier` doesn't list, count as
+    "other" (their system is still read from the name if it says one). iPads in desktop mode count as
+    macOS, and background syncing counts as activity.
+  - Logins by QR code don't name the app or system unless core's `qrcode_onetime` setting is on (off by
+    default in Nextcloud 33, on in 34); `app_qrcode_*` counts them. The token's name is translated, and a few languages (Turkish, Chinese) don't write "QR": "other".
+  - Core sets a token's activity when creating it, so an app password or QR code nobody used counts
+    for up to 30 days.
+  - When core cuts off the end of a long name, Edge and Opera on Android can count as Chrome, and
+    DuckDuckGo on iPhones as Safari.
+  - A local account with the same uid as a leftover `user_vo` row counts as a member.
+  - Hand-made app passwords with a word starting with "QR" count as QR code logins, and tokens core
+    creates for webhooks count as activity of the user they belong to.
+  - Talk on phones doesn't name the system, so a phone not called iPhone or iPad counts as Android.
 
 ## API Integration
 

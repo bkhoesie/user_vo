@@ -99,6 +99,18 @@ Before users log in for the first time, administrators can search for and create
 - Indicates account status: "Not created" or "Account exists"
 - Only shows users with login credentials (passive members are excluded)
 
+### Usage Statistics
+
+The **Usage Statistics** section shows how many VereinOnline members were active in the last 24 hours, 7 days and 30 days, and which apps, operating systems and browsers they use. The numbers come from Nextcloud's own login data.
+
+- The same numbers are saved once per day (**enabled by default**, can be disabled) and can be downloaded as a CSV file with one row per day. They are taken shortly after midnight (UTC), and the date is the day that just ended. A day is left out if Nextcloud's background jobs don't run within 2 hours after midnight (UTC), so set them to **Cron**. With AJAX or Webcron, days can be missing. Only totals are saved, no names or device details.
+- **Show Client Names** lists the clients of the last 30 days and how each one is counted, to spot apps in the wrong row. Only program names are shown, not whose they are, and nothing from this list is saved. Names typed by members are hidden, unless they look like a program with a version (`Evas-Handy/2.0`).
+- An app syncing in the background counts as active.
+- Nextcloud deletes browser sessions on logout or after 1 to 15 days without use, so the real browser and system numbers are higher, mostly over 7 and 30 days. The overall number of active members also uses each member's last login, so it is closer, but it can still be slightly too low: a member who logs in on Monday, stays logged in and logs out on Friday counts as last active on Monday. Members who are only known by their last login are in the **Unknown** rows for app and system: they have logged out, their browser session has expired, or they use a client that sends the account password each time.
+- Phone apps connected with Nextcloud's QR code login may be counted in a row of their own, because Nextcloud 33 doesn't record which app or system it was by default. Nextcloud 34 does.
+- Creating an app password or QR code counts as activity, even if no app ever uses it.
+- App passwords created or renamed by hand, and less common apps, count as "other".
+
 ### Upgrading from v0.2.2
 
 When upgrading to v0.3.0, the first sync automatically populates VO user IDs for existing users. No user action is required - users don't need to log in again after the upgrade.

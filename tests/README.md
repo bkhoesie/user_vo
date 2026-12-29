@@ -15,7 +15,7 @@ Fast regression tests to verify API endpoints are accessible.
 ./tests/smoke/test_api.sh --endpoint /admin/config-status  # Single endpoint
 ```
 
-**Coverage:** 9/27 endpoints (33%)
+**Coverage:**
 - Tests read-only endpoints only
 - Skips destructive operations (create/delete/sync)
 - Skips slow endpoints (search ~8s)
@@ -197,7 +197,7 @@ class MyServiceTest extends TestCase {
 
 ## Coverage Goals
 
-- **Layer 1 (Smoke):** 33% endpoint coverage (read-only operations)
+- **Layer 1 (Smoke):** Read-only endpoints
 - **Layer 2 (Unit):** 80%+ coverage of service layer logic
 - **Layer 3 (Integration):** Key user flows and API endpoints
 

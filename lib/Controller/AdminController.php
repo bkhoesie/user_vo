@@ -17,6 +17,7 @@ use OCA\UserVO\Service\GroupSyncService;
 use OCA\UserVO\Service\UserProvisioningService;
 use OCA\UserVO\Service\UserAccountService;
 use OCA\UserVO\Service\GroupManagementService;
+use OCA\UserVO\Settings\UserVOAdminSettings;
 use Psr\Log\LoggerInterface;
 
 class AdminController extends Controller {
@@ -32,6 +33,7 @@ class AdminController extends Controller {
     private $userProvisioningService;
     private $userAccountService;
     private $groupManagementService;
+    private UserVOAdminSettings $adminSettings;
 
     public function __construct(
         $appName,
@@ -46,7 +48,8 @@ class AdminController extends Controller {
         ApiClient $apiClient,
         UserProvisioningService $userProvisioningService,
         UserAccountService $userAccountService,
-        GroupManagementService $groupManagementService
+        GroupManagementService $groupManagementService,
+        UserVOAdminSettings $adminSettings
     ) {
         parent::__construct($appName, $request);
         $this->connection = $connection;
@@ -60,6 +63,7 @@ class AdminController extends Controller {
         $this->userProvisioningService = $userProvisioningService;
         $this->userAccountService = $userAccountService;
         $this->groupManagementService = $groupManagementService;
+        $this->adminSettings = $adminSettings;
     }
 
     /**
@@ -85,11 +89,6 @@ class AdminController extends Controller {
      * @NoCSRFRequired
      */
     public function index() {
-        // Get current configuration status from service
-        $configStatus = $this->configService->getConfigurationStatus();
-
-        return new TemplateResponse('user_vo', 'admin', [
-            'config_status' => $configStatus
-        ], 'admin');
+        return new TemplateResponse('user_vo', 'admin', $this->adminSettings->getForm()->getParams(), 'admin');
     }
 }

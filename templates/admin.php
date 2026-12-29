@@ -439,6 +439,30 @@ style('user_vo', 'admin');
         </div>
     </details>
 
+    <!-- Usage Statistics Section -->
+    <div class="usage-stats-section">
+        <h3><?php p($l->t('Usage Statistics')); ?></h3>
+
+        <div class="vo-notice">
+            <span class="icon icon-info"></span>
+            <?php p($l->t('How many VereinOnline members use Nextcloud, and with which apps. An app syncing in the background counts as active. Nextcloud forgets browser sessions on logout or after 1 to 15 days without use, so the real browser and system numbers are higher, mostly over 7 and 30 days. The total can be slightly too low for the same reason.')); ?>
+        </div>
+
+        <p>
+            <input type="checkbox" id="enable-daily-stats" name="enable_daily_stats" class="checkbox"
+                   <?php if ($_['daily_stats_enabled'] ?? true): ?>checked<?php endif; ?> />
+            <label for="enable-daily-stats"><?php p($l->t('Save these numbers once per day (totals only, no names)')); ?></label>
+        </p>
+        <p>
+            <button id="load-usage-stats" class="button"><?php p($l->t('Show Current Usage')); ?></button>
+            <button id="load-client-names" class="button"><?php p($l->t('Show Client Names')); ?></button>
+            <a id="download-daily-stats" class="button" href="#"><?php p($l->t('Download Daily Stats (.csv)')); ?></a>
+        </p>
+
+        <div id="usage-stats-results" style="display: none;"></div>
+        <div id="client-names-results" style="display: none;"></div>
+    </div>
+
     <!-- Audit Log Section - collapsed by default: only useful when actively
          debugging something, not general day-to-day use. -->
     <details class="audit-log-section advanced-section">

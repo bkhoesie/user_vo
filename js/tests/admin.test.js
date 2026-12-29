@@ -11,6 +11,8 @@ const {
     addPlaceholdersForMissingParents,
     sortGroupsHierarchically,
     renderAuditLogEntry,
+    renderUsageStats,
+    renderClientNames,
 } = require('../admin.js');
 
 describe('escapeHtml', () => {
@@ -343,3 +345,50 @@ describe('renderAuditLogEntry', () => {
 // See admin.interactions.test.js for closure-bound DOM-wiring tests (button
 // clicks, keydown listeners) - those need a real isolated DOM/event dispatch
 // and run under a different Jest environment than this file.
+
+describe('renderUsageStats', () => {
+    // Every metric name appears as its own value, so a missing one shows up as "undefined".
+    const stats = { accounts: 42 };
+    const add = (prefix, names) => names.forEach(name => ['1d', '7d', '30d'].forEach(p => {
+        stats[prefix + name + '_' + p] = prefix + name + '_' + p;
+    }));
+    add('', ['active']);
+    add('app_', ['browser', 'desktop', 'android', 'ios', 'talk', 'dav', 'qrcode', 'other', 'unknown']);
+    add('system_', ['windows', 'macos', 'linux', 'android', 'ios', 'unknown']);
+    add('browser_', ['firefox', 'chrome', 'edge', 'safari', 'other']);
+
+    test('shows every metric', () => {
+        const html = renderUsageStats(stats, { days: 0, first_day: null, last_day: null }, true);
+        Object.values(stats).forEach(value => expect(html).toContain(String(value)));
+        expect(html).not.toContain('undefined');
+        expect(html).toContain('nothing saved yet');
+    });
+
+    test('shows since when daily stats are saved', () => {
+        expect(renderUsageStats(stats, { days: 3, first_day: '2026-12-28', last_day: '2026-12-31' }, true)).toContain('3 day(s) saved, from 2026-12-28 to 2026-12-31');
+    });
+
+    test('says when daily saving is turned off', () => {
+        const recorded = { days: 0, first_day: null, last_day: null };
+        expect(renderUsageStats(stats, recorded, false)).toContain('Daily saving is turned off');
+        expect(renderUsageStats(stats, recorded, false)).not.toContain('Cron');
+        expect(renderUsageStats(stats, recorded, true)).toContain('Cron');
+    });
+});
+
+describe('renderClientNames', () => {
+    test('says so when there are no clients', () => {
+        expect(renderClientNames([])).toContain('No clients in the last 30 days');
+    });
+
+    test('shows the name, how it is counted and the number of logins', () => {
+        const html = renderClientNames([
+            { name: '<b>x</b> Firefox/x', app: 'browser', system: 'windows', browser: 'firefox', logins: 7 },
+            { name: null, app: 'other', system: 'unknown', browser: null, logins: 2 },
+        ]);
+        expect(html).toContain('&lt;b&gt;x&lt;/b&gt; Firefox/x');
+        expect(html).toContain('<td>Browser: Firefox</td><td>Windows</td><td>7</td>');
+        expect(html).toContain('Not shown (may be chosen by the member)');
+        expect(html).not.toContain('undefined');
+    });
+});
